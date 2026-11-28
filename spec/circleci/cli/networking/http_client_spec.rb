@@ -17,6 +17,7 @@ describe CircleCI::CLI::Networking::HTTPClient, type: :networking do
       worker = Thread.new do
         responses << session.get_raw('https://example.com/a', 'Authorization' => 'Bearer token')
         responses << session.post_raw('https://example.com/b', 'Authorization' => 'Bearer token')
+        responses << session.post_raw('https://example.com/c', { 'Authorization' => 'Bearer token' }, { filter: '' })
       end
 
       Timeout.timeout(5) do
@@ -30,9 +31,15 @@ describe CircleCI::CLI::Networking::HTTPClient, type: :networking do
         expect(socket.each_line.take_while { |line| line != "\r\n" }).to include("Authorization: Bearer token\r\n")
         socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
 
+        expect(socket.gets).to eq("POST /c HTTP/1.1\r\n")
+        headers = socket.each_line.take_while { |line| line != "\r\n" }
+        expect(headers).to include("Authorization: Bearer token\r\n", "Content-Type: application/json\r\n")
+        expect(socket.read('{"filter":""}'.bytesize)).to eq('{"filter":""}')
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
         worker.join
       end
-      expect(responses.map(&:code)).to eq(%w[200 200])
+      expect(responses.map(&:code)).to eq(%w[200 200 200])
     ensure
       session&.close
       sockets&.each(&:close)

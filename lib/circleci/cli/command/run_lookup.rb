@@ -52,14 +52,14 @@ module CircleCI
           raise Thor::Error, 'CircleCI API returned invalid JSON.'
         end
 
-        def post(session, path)
-          request(path, client: session, method: :post)
+        def post(session, path, *)
+          request(path, nil, *, client: session, method: :post)
         end
 
-        def request(path, query = nil, client:, method: :get, &)
+        def request(path, query = nil, *, client:, method: :get, &)
           url = "#{API_URL}/#{path}"
           url += "?#{URI.encode_www_form(query)}" if query
-          response = method == :post ? client.post_raw(url, @headers, &) : client.get_raw(url, @headers, &)
+          response = method == :post ? client.post_raw(url, @headers, *, &) : client.get_raw(url, @headers, &)
           return response if response.is_a?(Net::HTTPSuccess)
 
           raise Thor::Error, api_error(response)

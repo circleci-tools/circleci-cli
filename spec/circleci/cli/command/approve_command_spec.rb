@@ -16,27 +16,39 @@ describe CircleCI::CLI::Runner, 'approve' do
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with('CIRCLE_CI_TOKEN', nil).and_return('test-token')
     allow(client::Session).to receive(:new).with(max_retries: 1).and_return(session)
-    stub_api("workflows?filter%5Brun_id%5D=#{run_id}",
-             [{ 'id' => checks_id, 'attributes' => { 'name' => 'checks' } },
-              { 'id' => deploy_id, 'attributes' => { 'name' => 'deploy' } }], 'page' => { 'next' => nil })
+    run = { 'attributes' => { 'created_at' => '2026-01-01T12:00:00Z' },
+            'references' => { 'project' => { 'id' => checks_id } } }
+    allow(session).to receive(:get_raw).with("#{base}/runs/#{run_id}", headers).and_return(json_response('data' => run))
   end
 
-  def stub_api(endpoint, entries, extra = {})
+  def json_response(payload)
     response = Net::HTTPOK.new('1.1', '200', 'OK')
-    allow(response).to receive(:body).and_return(JSON.generate(extra.merge('data' => entries)))
-    allow(session).to receive(:get_raw).with("#{base}/#{endpoint}", headers).and_return(response)
+    allow(response).to receive(:body).and_return(JSON.generate(payload))
+    response
   end
 
-  def stub_jobs(workflow_id, jobs)
-    stub_api("jobs?filter%5Bworkflow_id%5D=#{workflow_id}", jobs)
+  def stub_search(*workflows)
+    body = {
+      scope: { project_ids: [checks_id], from: '2026-01-01T11:59:59Z', to: '2026-01-01T12:00:01Z' },
+      filter: '', order_by: '', page: { limit: 20, cursor: '' }, include: ['workflows.pending_approvals']
+    }
+    nested = { 'is_truncated' => false, 'items' => workflows, 'total_count' => workflows.length }
+    run = { 'id' => run_id, 'attributes' => { 'workflows' => nested } }
+    response = json_response('data' => [run], 'page' => { 'next' => nil })
+    allow(session).to receive(:post_raw).with("#{base}/runs/search", headers, body).and_return(response)
   end
 
-  def approval_job(name, id: approval_id, phase: 'waiting')
-    { 'id' => id, 'attributes' => { 'name' => name, 'phase' => phase, 'type' => 'approval' } }
+  def workflow(name, *approvals)
+    { 'name' => name, 'pending_approvals' => { 'items' => approvals, 'is_truncated' => false,
+                                             'total_count' => approvals.length } }
   end
 
-  def build_job(name, phase: 'ended', outcome: 'success')
-    { 'attributes' => { 'name' => name, 'phase' => phase, 'outcome' => outcome, 'type' => 'build' } }
+  def approval_job(name, id: approval_id)
+    { 'id' => id, 'name' => name }
+  end
+
+  def stub_get(path, payload)
+    allow(session).to receive(:get_raw).with("#{base}/#{path}", headers).and_return(json_response(payload))
   end
 
   def stub_post(path, response_class: Net::HTTPNoContent, code: '204', body: nil)
@@ -45,9 +57,8 @@ describe CircleCI::CLI::Runner, 'approve' do
     allow(session).to receive(:post_raw).with("#{base}/#{path}", headers).and_return(response)
   end
 
-  it 'lists pending approval jobs across workflows, excluding build jobs and already-approved jobs' do
-    stub_jobs(checks_id, [build_job('test')])
-    stub_jobs(deploy_id, [approval_job('approve'), approval_job('deploy-approve', phase: 'finished')])
+  it 'lists pending approval entries from the run search without requiring job phases' do
+    stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
 
     expected = <<~TABLE
       +----------+---------+
@@ -60,25 +71,19 @@ describe CircleCI::CLI::Runner, 'approve' do
   end
 
   it 'reports no pending approval jobs found' do
-    stub_jobs(checks_id, [build_job('test')])
-    stub_jobs(deploy_id, [])
+    stub_search(workflow('checks'), workflow('deploy'))
 
     expect { described_class.start(['approve', run_id]) }.to output("No pending approval jobs found.\n").to_stdout
   end
 
   it 'escapes control characters in the listed workflow and job names' do
-    stub_api("workflows?filter%5Brun_id%5D=#{run_id}",
-             [{ 'id' => checks_id, 'attributes' => { 'name' => 'checks' } },
-              { 'id' => deploy_id, 'attributes' => { 'name' => "deplo\ry" } }], 'page' => { 'next' => nil })
-    stub_jobs(checks_id, [])
-    stub_jobs(deploy_id, [approval_job("appro\eve")])
+    stub_search(workflow("deplo\ry", approval_job("appro\eve")))
 
     expect { described_class.start(['approve', run_id]) }.to output(/deplo\\x0Dy.*appro\\x1Bve/m).to_stdout
   end
 
   it 'approves the pending job matching the given name' do
-    stub_jobs(checks_id, [build_job('test')])
-    stub_jobs(deploy_id, [approval_job('approve')])
+    stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
     stub_post("approvals/#{approval_id}/approve")
 
     expect { described_class.start(['approve', run_id, '--job', 'approve']) }
@@ -87,8 +92,7 @@ describe CircleCI::CLI::Runner, 'approve' do
   end
 
   it 'escapes control characters in the approval confirmation message' do
-    stub_jobs(checks_id, [])
-    stub_jobs(deploy_id, [approval_job("appro\eve")])
+    stub_search(workflow('deploy', approval_job("appro\eve")))
     stub_post("approvals/#{approval_id}/approve")
 
     expect { described_class.start(['approve', run_id, '--job', "appro\eve"]) }
@@ -96,8 +100,7 @@ describe CircleCI::CLI::Runner, 'approve' do
   end
 
   it 'reports an error when no pending approval job matches the given name' do
-    stub_jobs(checks_id, [build_job('test')])
-    stub_jobs(deploy_id, [approval_job('approve')])
+    stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
 
     expect do
       expect { described_class.start(['approve', run_id, '--job', 'missing']) }.to raise_error(SystemExit) { |error|
@@ -107,21 +110,19 @@ describe CircleCI::CLI::Runner, 'approve' do
   end
 
   it 'reports an error when several pending approval jobs share the given name' do
-    stub_jobs(checks_id, [approval_job('approve', id: '123e4567-e89b-12d3-a456-426614174004')])
-    stub_jobs(deploy_id, [approval_job('approve')])
-    allow(session).to receive(:post_raw)
+    stub_search(workflow('checks', approval_job('approve', id: '123e4567-e89b-12d3-a456-426614174004')),
+                workflow('deploy', approval_job('approve')))
 
     expect do
       expect { described_class.start(['approve', run_id, '--job', 'approve']) }.to raise_error(SystemExit) { |error|
         expect(error.status).not_to be_zero
       }
     end.to output("Multiple pending approval jobs named \"approve\" found.\n").to_stderr
-    expect(session).not_to have_received(:post_raw)
+    expect(session).not_to have_received(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
   end
 
   it 'reports a CircleCI API error from the approve request on stderr and exits unsuccessfully' do
-    stub_jobs(checks_id, [])
-    stub_jobs(deploy_id, [approval_job('approve')])
+    stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
     stub_post("approvals/#{approval_id}/approve", response_class: Net::HTTPForbidden, code: '403',
               body: '{"error":{"detail":"Approval denied"}}')
 
@@ -130,6 +131,27 @@ describe CircleCI::CLI::Runner, 'approve' do
         expect(error.status).not_to be_zero
       }
     end.to output("CircleCI API error (HTTP 403): Approval denied\n").to_stderr
+  end
+
+  it 'uses the full workflow jobs when the nested approval list is truncated' do
+    deploy = workflow('deploy')
+    deploy['pending_approvals']['is_truncated'] = true
+    stub_search(deploy)
+    stub_get("workflows?filter%5Brun_id%5D=#{run_id}",
+             'data' => [{ 'id' => deploy_id, 'attributes' => { 'name' => 'deploy', 'phase' => 'started' } }],
+             'page' => { 'next' => nil })
+    jobs = [
+      { 'id' => approval_id, 'attributes' => { 'name' => 'approve', 'type' => 'approval', 'phase' => 'started' } },
+      { 'attributes' => { 'name' => 'queued', 'type' => 'approval', 'phase' => 'queued' } },
+      { 'attributes' => { 'name' => 'completed', 'type' => 'approval', 'phase' => 'ended' } },
+      { 'attributes' => { 'name' => 'build', 'type' => 'build', 'phase' => 'started' } }
+    ]
+    stub_get("jobs?filter%5Bworkflow_id%5D=#{deploy_id}", 'data' => jobs)
+    stub_post("approvals/#{approval_id}/approve")
+
+    expect { described_class.start(['approve', run_id]) }.to output(/deploy.*approve[^\n]*\n[+][^\n]*\n\z/).to_stdout
+    expect { described_class.start(['approve', run_id, '--job', 'approve']) }
+      .to output("Approved approve in workflow deploy.\n").to_stdout
   end
 
   it 'rejects an invalid run ID without prompting for a token or requesting the API' do

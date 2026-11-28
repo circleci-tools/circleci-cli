@@ -25,9 +25,13 @@ module CircleCI
             connection_for(uri).request(request, &)
           end
 
-          def post_raw(url, headers = {}, &)
+          def post_raw(url, headers = {}, body = nil, &)
             uri = URI(url)
             request = HTTPClient.post_request(uri, headers)
+            if body
+              request.content_type = 'application/json'
+              request.body = JSON.generate(body)
+            end
             connection_for(uri).request(request, &)
           end
 
