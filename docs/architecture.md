@@ -43,9 +43,12 @@ downloads a run's artifacts through the CircleCI v3 API, using the same
 `run`. Listing artifacts and downloading them both fan out across jobs through
 [RunRequestPool](../lib/circleci/cli/command/run_command/run_request_pool.rb),
 which runs up to `LIMIT` worker threads over a shared queue. Downloads share a
-[SessionPool](../lib/circleci/cli/networking/http_client.rb) that keeps one
-HTTPS connection alive per origin so redirected artifact URLs on the same host
-don't reconnect for every file.
+[SessionPool](../lib/circleci/cli/networking/http_client.rb) with a default
+limit of four HTTP sessions total across all origins. When all existing
+sessions for an origin are busy and the pool has capacity, it can open another
+connection to that origin. This lets up to four downloads from a single origin
+run concurrently by default. When a response finishes, its session returns to
+the pool, where a later request to the same origin reuses it if it is idle.
 [Download](../lib/circleci/cli/command/artifacts_command/download.rb) streams
 each artifact into a temp file and only renames it into place once the
 download finishes, walking the destination path through already-opened
