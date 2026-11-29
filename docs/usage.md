@@ -50,8 +50,12 @@ include builds across branches.
 - `artifacts RUN_ID` lists every artifact's workflow, job name, job UUID,
   execution index, and path. Provide both `--download PATH` and
   `--destination DIRECTORY` together to download artifacts whose path matches
-  the `PATH` glob into `DIRECTORY` instead of listing them. Downloads require a
-  POSIX platform with Ruby support for `Dir.fchdir`.
+  the `PATH` glob into `DIRECTORY` instead of listing them. Quote the glob to
+  prevent shell expansion. Matching uses the original path returned by the
+  API. Terminal output escapes control characters, so copying an escaped path
+  may produce no match. For a path displayed as `report\x61C\x202Efdp.exe`,
+  use `circleci-cli artifacts RUN_ID --download 'report*fdp.exe' --destination ./artifacts`.
+  Downloads require a POSIX platform with Ruby support for `Dir.fchdir`.
 - `env list` uses formatted output by default; pass `--no-pretty` for compact
   `NAME=VALUE` output. The CircleCI API returns masked values for `env list`.
 
