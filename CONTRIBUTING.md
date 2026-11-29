@@ -28,3 +28,11 @@ bundle exec rspec
 Push your branch to your fork and open a pull request against the upstream
 repository. Describe what changed, why it changed, and which checks you ran.
 Link the related issue if there is one.
+
+## Release
+
+Update the version in `lib/circleci/cli/version.rb` and run `bundle install` to
+refresh `Gemfile.lock`. After both changes are merged to `master`, tag the
+release commit as `vMAJOR.MINOR.PATCH` and push the tag. The release workflow
+checks the tag against the gem version, publishes to RubyGems.org, and creates
+a GitHub Release with generated notes.

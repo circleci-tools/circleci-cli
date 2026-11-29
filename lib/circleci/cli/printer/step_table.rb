@@ -4,6 +4,8 @@ module CircleCI
   module CLI
     module Printer
       class StepTable
+        MAX_LOG_BYTES = 8 * 1024 * 1024
+
         def initialize(file)
           @file = file
           @rows = []
@@ -25,10 +27,11 @@ module CircleCI
 
         def add_log(lines)
           start_position = @file.pos
-          width, count, end_position = spool_log(lines)
+          width, count, end_position, truncated = spool_log(lines)
           truncate_to(end_position)
           @logs[@rows.size] = count if count.positive?
-          @rows << [{ value: ' ' * width, colspan: 2 }]
+          @rows << [{ value: ' ' * width, colspan: 2 }] if count.positive? || !truncated
+          @rows << [{ value: LOG_TRUNCATION_NOTICE, colspan: 2 }] if truncated
         rescue StandardError
           truncate_to(start_position)
           raise
@@ -54,14 +57,21 @@ module CircleCI
           width = count = 0
           end_position = @file.pos
           lines.each_with_index do |line, index|
-            @file.puts(line)
+            return [width, count, end_position, true] unless append_spool_line?(line)
             next if line.empty?
 
-            width = [width, Unicode::DisplayWidth.of(line)].max
+            width = [width, 1, Unicode::DisplayWidth.of(line)].max
             count = index + 1
             end_position = @file.pos
           end
-          [count.positive? ? [width, 1].max : width, count, end_position]
+          [width, count, end_position, false]
+        end
+
+        def append_spool_line?(line)
+          return false if @file.pos + line.bytesize + 1 > MAX_LOG_BYTES
+
+          @file.puts(line)
+          true
         end
 
         def truncate_to(position)

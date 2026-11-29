@@ -24,8 +24,10 @@ circleci-cli builds -p user/project --all
 
 ## Why does `build --last` say there is no failed build?
 
-`--last` looks for the latest failed build. To inspect a specific build, use
-the value in the `Number` column from `builds`:
+`--last` searches the project's recent failed builds returned by CircleCI. If
+the API returns none, the CLI reports `No failed build found.` To inspect a
+specific build, use the value in the `Number` column from `builds` and omit
+`--last`:
 
 ```sh
 circleci-cli build -p user/project -n 42

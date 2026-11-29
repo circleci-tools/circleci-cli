@@ -539,6 +539,8 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
   end
 
   describe 'background builds during watch' do
+    include_context 'tracking log spools'
+
     let(:response) { CircleCI::CLI::Response::Build }
     let(:attributes) { { 'username' => 'user', 'reponame' => 'repo' } }
     let(:background) { response.new(attributes.merge('build_num' => 1, 'status' => 'not_running')) }
@@ -557,6 +559,47 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       allow(response).to receive(:all).with('user', 'repo').and_return([background], recent_builds)
     end
 
+    context 'with a background action log' do
+      let(:recent_builds) { [completed, live] }
+      let(:log_url) { 'https://circleci.com/output/test' }
+      let(:action) { { 'name' => 'Test', 'status' => 'failed', 'output_url' => log_url } }
+      let(:completed_detail) do
+        response.new(attributes.merge('build_num' => 1, 'status' => 'success', 'steps' => [{ 'actions' => [action] }]))
+      end
+      let(:log_response) { Net::HTTPOK.new('1.1', '200', 'OK') }
+      let(:log_session) { instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil) }
+
+      before do
+        allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
+      end
+
+      it 'resets the spool on retry, caps serialized records in compact mode, and removes the spool' do
+        options.verbose = false
+        track_log_spool('circleci-watch-log')
+        stub_const('CircleCI::CLI::Command::WatchCommand::MAX_BACKGROUND_LOG_BYTES', 15)
+        expect(response).to receive(:get).with('user', 'repo', 1).once.and_return(completed_detail)
+        expect(session).to receive(:sleep).with(1).and_raise(Interrupt)
+        allow(watcher_class).to receive(:new).with(live, verbose: false).and_return(watcher)
+        allow(watcher).to receive(:start)
+        retry_response = Net::HTTPOK.new('1.1', '200', 'OK')
+        expect(retry_response).to receive(:read_body) do |&read|
+          read.call('[{"message":"stale"},')
+          raise Net::ReadTimeout
+        end
+        allow(log_response).to receive(:read_body)
+          .and_yield(JSON.generate([{ 'message' => 'éé' }, { 'message' => 'omitted' }]))
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(retry_response)
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(log_response)
+
+        results = satisfy('show the retained log followed by a truncation notice') do |output|
+          output.include?("éé\n[Log truncated:") && !output.include?('stale') && !output.include?('omitted')
+        end
+        expect { expect { session.run('token') }.to raise_error(Interrupt) }.to output(results).to_stdout
+        expect(spool_write_positions).to eq([8, 7, 12])
+        expect_log_spools_removed
+      end
+    end
+
     shared_examples 'a rejected background action log' do
       let(:recent_builds) { [completed, live] }
       let(:log_url) { 'https://circleci.com/output/test' }
@@ -566,6 +609,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       end
 
       it 'warns once, omits the partial log, and renders a later completion on the next refresh' do
+        track_log_spool(options.verbose ? 'circleci-build' : 'circleci-watch-log')
         subscription = nil
         allow(client).to receive(:bind).with('private-pusher-id', 'call', subscription_success) do |&callback|
           subscription = callback
@@ -595,6 +639,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         expect do
           expect { session.run('token') }.to raise_error(Interrupt)
         end.to output("Warning: Could not download log for Test.\n").to_stderr.and output(results).to_stdout
+        expect_log_spools_removed
       end
     end
 
@@ -658,10 +703,29 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         allow(log_session).to receive(:get_raw).with(log_url).and_yield(download)
         expected = expected_result(detail.steps)
 
-        expect(Tempfile).to receive(:create).with('circleci-build', encoding: Encoding::UTF_8).once.and_call_original
+        expect(Tempfile).to receive(:create).with('circleci-build', encoding: Encoding::UTF_8, binmode: true)
+                           .once.and_call_original
         expect(log_session).to receive(:get_raw).with(log_url).once.and_yield(download)
 
         expect { expect { session.run('token') }.to raise_error(Interrupt) }.to output(expected).to_stdout
+      end
+
+      it 'caps the shared table spool after retrying a verbose log and removes it' do
+        track_log_spool('circleci-build')
+        stub_const('CircleCI::CLI::Printer::StepTable::MAX_LOG_BYTES', 20)
+        partial = log_response("stale\n", error: Net::ReadTimeout.new)
+        download = log_response("éé\nomitted log\n")
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(partial)
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(download)
+
+        results = satisfy('show the earlier log, retained lines, and a truncation notice') do |output|
+          output.include?('setup log') && output.include?('éé') && output.include?('[Log truncated:') &&
+            !output.include?('stale') && !output.include?('partial') && !output.include?('omitted log')
+        end
+        expect { expect { session.run('token') }.to raise_error(Interrupt) }.to output(results).to_stdout
+        expect(spool_write_positions).to eq([10, 16, 15])
+        expect(spool_paths.size).to eq(1)
+        expect_log_spools_removed
       end
 
       it 'discards partial lines and their width before retrying a log' do

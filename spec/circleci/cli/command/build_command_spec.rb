@@ -27,6 +27,8 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
   end
 
   context 'with a failed action' do
+    include_context 'tracking log spools'
+
     let(:log) { 'Build log contains <%= "example" %>' }
     let(:action_name) { 'Test <%= "metadata" %>' }
     let(:action_status) { 'failed' }
@@ -46,6 +48,23 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
       allow(response).to receive(:read_body).and_yield(response_body)
     end
 
+    context 'with multiple failed action logs' do
+      let(:response_body) { JSON.generate([{ 'message' => 'éé' }, { 'message' => 'retained' }]) }
+
+      it 'caps the combined wrapped logs in the default table and removes the spool' do
+        actions = build_hash['steps'].last['actions']
+        actions << actions.first.merge('name' => 'Second action')
+        stub_const('CircleCI::CLI::Printer::StepTable::MAX_LOG_BYTES', 18)
+        track_log_spool('circleci-build')
+
+        expect do
+          CircleCI::CLI::Runner.start(%w[build -p user/repo -n 1234])
+        end.to output(a_string_including('éé', 'retained', 'Second action', '[Log truncated:')).to_stdout
+        expect(spool_write_positions).to eq([5, 14])
+        expect_log_spools_removed
+      end
+    end
+
     [true, false].each do |pretty|
       it "prints the action name and log literally with pretty=#{pretty}" do
         options = OpenStruct.new(project: 'user/repo', build: 1234, pretty:)
@@ -59,12 +78,14 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
         it 'reports the HTTP error on stderr and exits unsuccessfully' do
           layout = pretty ? '--pretty' : '--no-pretty'
           arguments = %w[build -p user/repo -n 1234] + [layout]
+          track_log_spool('circleci-build') if pretty
 
           expect do
             expect { CircleCI::CLI::Runner.start(arguments) }.to raise_error(SystemExit) { |error|
               expect(error.status).not_to be_zero
             }
           end.to output("Action log download failed (HTTP 403)\n").to_stderr
+          expect_log_spools_removed if pretty
         end
       end
     end
@@ -170,6 +191,7 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
       let(:pretty) { false }
 
       it 'preserves blank lines and leaves long lines intact' do
+        expect(Tempfile).not_to receive(:create).with('circleci-build', any_args)
         expect { described_class.run(options) }.to output(end_with("before\n\nafter\\x1B[2K\n#{long_line}\n")).to_stdout
       end
     end

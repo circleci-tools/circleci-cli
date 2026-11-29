@@ -9,6 +9,8 @@ require 'circleci/cli/printer/env_var_printer'
 module CircleCI
   module CLI
     module Printer
+      LOG_TRUNCATION_NOTICE = '[Log truncated: temporary storage limit reached]'
+
       class << self
         def colorize_red(string)
           colorize(string, '0;31;49')
