@@ -1072,7 +1072,8 @@ describe CircleCI::CLI::Command::BuildWatcher, type: :command do
       watcher.close
     end
 
-    it 'replaces a running step with a success status line' do
+    it 'replaces a running step with a success status line using one action wrapper per snapshot' do
+      expect(CircleCI::CLI::Response::Action).to receive(:new).twice.and_call_original
       allow(CircleCI::CLI::Response::Build).to receive(:get).and_return(
         build_response.call([step_hash.call(name: step_name, type: 'build', status: 'success')])
       )
