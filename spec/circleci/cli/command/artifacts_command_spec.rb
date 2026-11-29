@@ -251,6 +251,20 @@ describe CircleCI::CLI::Runner, 'artifacts' do
     end
   end
 
+  it 'lists and downloads a timestamped artifact with colons in its filename' do
+    timestamped_path = 'reports/2026-11-29T12:30:00Z.xml'
+    stub_artifacts(artifact(0, path: timestamped_path))
+    stub_download(url, 'report contents')
+
+    expect { described_class.start(args) }.to output(/#{Regexp.escape(timestamped_path)}/).to_stdout
+
+    Dir.mktmpdir do |destination|
+      expect { described_class.start(download_args(destination, filter: timestamped_path)) }
+        .to output(/Downloaded 1 artifact/).to_stdout
+      expect(File.binread(File.join(destination, job_id, '0', timestamped_path))).to eq('report contents')
+    end
+  end
+
   context 'with a persistent HTTP connection' do
     let(:server) { TCPServer.new('127.0.0.1', 0) }
     let(:http) { Net::HTTP.new('127.0.0.1', server.addr[1], nil).start }
