@@ -78,13 +78,14 @@ describe CircleCI::CLI::Command::BuildRepository do
       repository.update
       [2, 3].each { |number| repository.mark_as_shown(number) }
 
-      (4..103).each do |number|
+      (4..113).each do |number|
         window = window.drop(1) + [finished_build(number)]
 
         expect(repository.update).to match_array(window + [build, pending])
         expect(repository.builds_to_show.map(&:build_number)).to eq([pending.build_number, number])
         repository.mark_as_shown(number)
-        expect(repository.instance_variable_get(:@build_numbers_shown).size).to eq(window.size)
+        expect(repository.instance_variable_get(:@build_numbers_shown).size)
+          .to be <= window.size + described_class::EVICTED_SHOWN_LIMIT
       end
 
       expect(repository.build_for(build.build_number)).to eq(build)
@@ -105,6 +106,43 @@ describe CircleCI::CLI::Command::BuildRepository do
       expect(repository.builds_to_show).to be_empty
       repository.mark_as_shown(build.build_number)
       expect(repository.build_for(build.build_number)).to be_nil
+    end
+
+    it 'suppresses an evicted build completed via the detail endpoint when it reappears' do
+      completed = finished_build(build.build_number)
+      newly_completed = finished_build(build.build_number + 1)
+      allow(CircleCI::CLI::Response::Build).to receive(:all)
+        .and_return([build], [], [completed, newly_completed])
+      allow(CircleCI::CLI::Response::Build).to receive(:get)
+        .with(build.username, build.reponame, build.build_number).and_return(completed)
+      repository = described_class.new(build.username, build.reponame)
+
+      repository.update
+      repository.refresh_evicted_builds
+      expect(repository.builds_to_show).to eq([completed])
+      repository.mark_as_shown(completed.build_number)
+      expect(repository.build_for(completed.build_number)).to be_nil
+
+      repository.update
+      expect(repository.builds_to_show).to eq([newly_completed])
+    end
+
+    it 'forgets the oldest off-window acknowledgment when the history fills' do
+      stub_const("#{described_class}::EVICTED_SHOWN_LIMIT", 2)
+      oldest, middle, latest = [1, 2, 3].map { |number| finished_build(number) }
+      allow(CircleCI::CLI::Response::Build).to receive(:all)
+        .and_return([oldest], [middle], [latest], [], [oldest, middle, latest])
+      repository = described_class.new(build.username, build.reponame)
+
+      [middle, latest].each do |completed|
+        repository.update
+        expect(repository.builds_to_show).to eq([completed])
+        repository.mark_as_shown(completed.build_number)
+      end
+      repository.update
+      repository.update
+
+      expect(repository.builds_to_show).to eq([oldest])
     end
   end
 
