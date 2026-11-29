@@ -539,6 +539,8 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
   end
 
   describe 'background builds during watch' do
+    include_context 'tracking log spools'
+
     let(:response) { CircleCI::CLI::Response::Build }
     let(:attributes) { { 'username' => 'user', 'reponame' => 'repo' } }
     let(:background) { response.new(attributes.merge('build_num' => 1, 'status' => 'not_running')) }
@@ -557,12 +559,44 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       allow(response).to receive(:all).with('user', 'repo').and_return([background], recent_builds)
     end
 
-    context 'when a background action log contains invalid JSON' do
+    context 'with a background action log' do
       let(:recent_builds) { [completed, live] }
       let(:log_url) { 'https://circleci.com/output/test' }
       let(:action) { { 'name' => 'Test', 'status' => 'failed', 'output_url' => log_url } }
       let(:completed_detail) do
         response.new(attributes.merge('build_num' => 1, 'status' => 'success', 'steps' => [{ 'actions' => [action] }]))
+      end
+      let(:log_response) { Net::HTTPOK.new('1.1', '200', 'OK') }
+      let(:log_session) { instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil) }
+
+      before do
+        track_log_spool('circleci-watch-log')
+        allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
+      end
+
+      it 'resets the spool on retry, caps serialized records in compact mode, and removes the spool' do
+        options.verbose = false
+        stub_const('CircleCI::CLI::Command::WatchCommand::MAX_BACKGROUND_LOG_BYTES', 15)
+        expect(response).to receive(:get).with('user', 'repo', 1).once.and_return(completed_detail)
+        expect(session).to receive(:sleep).with(1).and_raise(Interrupt)
+        allow(watcher_class).to receive(:new).with(live, verbose: false).and_return(watcher)
+        allow(watcher).to receive(:start)
+        retry_response = Net::HTTPOK.new('1.1', '200', 'OK')
+        expect(retry_response).to receive(:read_body) do |&read|
+          read.call('[{"message":"stale"},')
+          raise Net::ReadTimeout
+        end
+        allow(log_response).to receive(:read_body)
+          .and_yield(JSON.generate([{ 'message' => 'éé' }, { 'message' => 'omitted' }]))
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(retry_response)
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(log_response)
+
+        results = satisfy('show the retained log followed by a truncation notice') do |output|
+          output.include?("éé\n[Log truncated:") && !output.include?('stale') && !output.include?('omitted')
+        end
+        expect { expect { session.run('token') }.to raise_error(Interrupt) }.to output(results).to_stdout
+        expect(spool_write_positions).to eq([8, 7, 12])
+        expect_log_spools_removed
       end
 
       it 'warns once, omits the partial log, and renders a later completion on the next refresh' do
@@ -581,10 +615,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         expect(response).to receive(:get).with('user', 'repo', 1).once.and_return(completed_detail)
         expect(response).to receive(:get).with('user', 'repo', 3).once.and_return(later_completed)
 
-        log_response = Net::HTTPOK.new('1.1', '200', 'OK')
         allow(log_response).to receive(:read_body).and_yield('[{"message":"partial test log"}')
-        log_session = instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil)
-        allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
         expect(log_session).to receive(:get_raw).with(log_url).once.and_yield(log_response)
 
         results = satisfy('print both background results in order without the partial log') do |output|
@@ -594,6 +625,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         expect do
           expect { session.run('token') }.to raise_error(Interrupt)
         end.to output("Warning: Could not download log for Test.\n").to_stderr.and output(results).to_stdout
+        expect_log_spools_removed
       end
     end
 

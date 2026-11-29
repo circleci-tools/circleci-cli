@@ -17,7 +17,7 @@ module CircleCI
 
         def write_to(output)
           if @pretty
-            Tempfile.create('circleci-build', encoding: Encoding::UTF_8) do |file|
+            Tempfile.create('circleci-build', encoding: Encoding::UTF_8, binmode: true) do |file|
               write_pretty(output, StepTable.new(file))
             end
           else

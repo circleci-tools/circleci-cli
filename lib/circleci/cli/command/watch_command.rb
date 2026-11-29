@@ -11,6 +11,7 @@ module CircleCI
     module Command
       class WatchCommand < BaseCommand # rubocop:disable Metrics/ClassLength
         BACKGROUND_LOG_ATTEMPTS = 2
+        MAX_BACKGROUND_LOG_BYTES = 8 * 1024 * 1024
 
         def self.run(options)
           token = setup_token
@@ -134,18 +135,29 @@ module CircleCI
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_background_log(action)
+        def read_background_log(action, &)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
-            next unless download_background_log(action, file)
-
-            file.rewind
-            file.each_line { |line| yield JSON.parse(line) }
+            result = download_background_log(action, file)
+            replay_background_log(file, truncated: result == :truncated, &) if result
           end
         end
 
+        def replay_background_log(file, truncated:)
+          file.rewind
+          ends_with_newline = true
+          file.each_line do |line|
+            chunk = JSON.parse(line)
+            yield chunk
+            ends_with_newline = chunk.end_with?("\n") unless chunk.empty?
+          end
+          return unless truncated
+
+          yield "\n" unless ends_with_newline
+          yield "#{Printer::LOG_TRUNCATION_NOTICE}\n"
+        end
+
         def download_background_log(action, file, attempts: BACKGROUND_LOG_ATTEMPTS)
-          action.each_log_chunk { |chunk| file.puts(JSON.generate(chunk)) }
-          true
+          spool_background_log(action, file)
         rescue *WatchRequestErrors::TRANSIENT
           reset_log_file(file)
           attempts -= 1
@@ -155,6 +167,16 @@ module CircleCI
         rescue Thor::Error, JSON::ParserError
           reset_log_file(file)
           warn_background_log_failure?(action)
+        end
+
+        def spool_background_log(action, file)
+          action.each_log_chunk do |chunk|
+            record = JSON.generate(chunk)
+            return :truncated if file.pos + record.bytesize + 1 > MAX_BACKGROUND_LOG_BYTES
+
+            file.puts(record)
+          end
+          :complete
         end
 
         def reset_log_file(file)
