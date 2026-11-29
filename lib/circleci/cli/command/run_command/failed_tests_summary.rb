@@ -85,7 +85,7 @@ module CircleCI
           return results unless exhausted
 
           # The response body was left unread; the connection can't be reused for the next request.
-          session.close
+          Networking::HTTPClient.close_session(session)
           exhausted
         end
 

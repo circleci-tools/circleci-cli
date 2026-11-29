@@ -252,7 +252,8 @@ describe CircleCI::CLI::Runner, 'run' do
         expect { described_class.start(args) }.to output(/#{table}.*#{ending}\z/m).to_stdout
       end
 
-      it 'truncates a capped result before surfacing the next job error' do
+      it 'truncates a capped result before surfacing the next job error even when cleanup fails' do
+        allow(session).to receive(:close).and_raise(IOError, 'Connection cleanup failed')
         limit = retained.bytesize + summary::TRUNCATION_NOTICE.bytesize + 1
         stub_const("#{summary}::MAX_OUTPUT_BYTES", limit)
         records = ['first', 'second', 'x' * limit].map { |name| "#{JSON.generate(name:, result: 'failure')}\n" }
