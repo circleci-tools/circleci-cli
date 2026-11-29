@@ -82,13 +82,19 @@ describe CircleCI::CLI::Runner, 'approve' do
     expect { described_class.start(['approve', run_id]) }.to output(/deplo\\x0Dy.*appro\\x1Bve/m).to_stdout
   end
 
-  it 'approves the pending job matching the given name' do
+  it 'approves the matching pending job in a separate session after closing the search session' do
     stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
-    stub_post("approvals/#{approval_id}/approve")
+    approval_session = instance_double(client::Session)
+    response = Net::HTTPNoContent.new('1.1', '204', '')
+    expect(client::Session).to receive(:new).with(max_retries: 1).ordered.and_return(session)
+    expect(session).to receive(:close).ordered
+    expect(client::Session).to receive(:new).with(max_retries: 1).ordered.and_return(approval_session)
+    expect(approval_session).to receive(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
+                                                 .ordered.and_return(response)
+    expect(approval_session).to receive(:close).ordered
 
     expect { described_class.start(['approve', run_id, '--job', 'approve']) }
       .to output("Approved approve in workflow deploy.\n").to_stdout
-    expect(session).to have_received(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
   end
 
   it 'escapes control characters in the approval confirmation message' do
