@@ -130,15 +130,20 @@ module CircleCI
           @build_watcher&.disable_step_line_rewrites unless @options.verbose
           puts Printer::BuildPrinter.header_for(build, title)
           verbose = @options.verbose
-          Printer::StepPrinter.new(detail.steps, pretty: verbose, verbose: verbose,
-                                                 log_reader: method(:read_background_log)).write_to($stdout)
+          log_options = verbose ? { log_attempt: method(:retry_log) } : { log_reader: method(:read_compact_log) }
+          Printer::StepPrinter.new(detail.steps, pretty: verbose, verbose: verbose, **log_options).write_to($stdout)
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_background_log(action, &)
+        def read_compact_log(action, session, &)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
-            result = download_background_log(action, file)
-            replay_background_log(file, truncated: result == :truncated, &) if result
+            truncated = false
+            downloaded = retry_log(action) do
+              file.rewind
+              file.truncate(0)
+              truncated = spool_background_log(action, session, file) == :truncated
+            end
+            replay_background_log(file, truncated:, &) if downloaded
           end
         end
 
@@ -156,32 +161,26 @@ module CircleCI
           yield "#{Printer::LOG_TRUNCATION_NOTICE}\n"
         end
 
-        def download_background_log(action, file, attempts: BACKGROUND_LOG_ATTEMPTS)
-          spool_background_log(action, file)
+        def retry_log(action, attempts: BACKGROUND_LOG_ATTEMPTS)
+          yield
+          true
         rescue *WatchRequestErrors::TRANSIENT
-          reset_log_file(file)
           attempts -= 1
           retry if attempts.positive?
 
           warn_background_log_failure?(action)
         rescue Thor::Error, JSON::ParserError
-          reset_log_file(file)
           warn_background_log_failure?(action)
         end
 
-        def spool_background_log(action, file)
-          action.each_log_chunk do |chunk|
+        def spool_background_log(action, session, file)
+          action.each_log_chunk(session:) do |chunk|
             record = JSON.generate(chunk)
             return :truncated if file.pos + record.bytesize + 1 > MAX_BACKGROUND_LOG_BYTES
 
             file.puts(record)
           end
           :complete
-        end
-
-        def reset_log_file(file)
-          file.rewind
-          file.truncate(0)
         end
 
         def warn_background_log_failure?(action)

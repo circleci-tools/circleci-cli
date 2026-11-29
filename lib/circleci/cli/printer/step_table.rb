@@ -26,12 +26,15 @@ module CircleCI
         end
 
         def add_log(lines)
+          start_position = @file.pos
           width, count, end_position, truncated = spool_log(lines)
-          @file.truncate(end_position)
-          @file.seek(end_position)
+          truncate_to(end_position)
           @logs[@rows.size] = count if count.positive?
           @rows << [{ value: ' ' * width, colspan: 2 }] if count.positive? || !truncated
           @rows << [{ value: LOG_TRUNCATION_NOTICE, colspan: 2 }] if truncated
+        rescue StandardError
+          truncate_to(start_position)
+          raise
         end
 
         def write_to(output)
@@ -69,6 +72,11 @@ module CircleCI
 
           @file.puts(line)
           true
+        end
+
+        def truncate_to(position)
+          @file.truncate(position)
+          @file.seek(position)
         end
 
         def write_log_line(output, width)

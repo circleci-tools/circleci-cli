@@ -191,6 +191,7 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
       let(:pretty) { false }
 
       it 'preserves blank lines and leaves long lines intact' do
+        expect(Tempfile).not_to receive(:create).with('circleci-build', any_args)
         expect { described_class.run(options) }.to output(end_with("before\n\nafter\\x1B[2K\n#{long_line}\n")).to_stdout
       end
     end
