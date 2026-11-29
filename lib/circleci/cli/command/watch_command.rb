@@ -134,12 +134,12 @@ module CircleCI
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_compact_log(action)
+        def read_compact_log(action, session)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
             downloaded = retry_log(action) do
               file.rewind
               file.truncate(0)
-              action.each_log_chunk { |chunk| file.puts(JSON.generate(chunk)) }
+              action.each_log_chunk(session:) { |chunk| file.puts(JSON.generate(chunk)) }
             end
             next unless downloaded
 
