@@ -600,6 +600,82 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       end
     end
 
+    [false, true].each do |verbose|
+      context "when temporary log storage is full in #{verbose ? 'verbose' : 'compact'} mode" do
+        let(:recent_builds) { [completed] }
+        let(:spool_prefix) { verbose ? 'circleci-build' : 'circleci-watch-log' }
+        let(:log_url) { 'https://circleci.com/output/test' }
+        let(:log_session) { instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil) }
+
+        before do
+          options.verbose = verbose
+          subscription = nil
+          allow(client).to receive(:bind).with('private-pusher-id', 'call', subscription_success) do |&callback|
+            subscription = callback
+            subscription.call
+          end
+          expect(session).to receive(:sleep).with(1).ordered do
+            allow(response).to receive(:all).with('user', 'repo').and_return([completed, later_completed])
+            subscription.call
+          end
+          expect(session).to receive(:sleep).with(1).ordered.and_raise(Interrupt)
+          [1, 3].each do |number|
+            action = { 'name' => 'Test', 'status' => 'failed', 'output_url' => "#{log_url}/#{number}" }
+            steps = [{ 'actions' => [action] }]
+            detail = response.new(attributes.merge('build_num' => number, 'status' => 'success', 'steps' => steps))
+            expect(response).to receive(:get).with('user', 'repo', number).once.and_return(detail)
+          end
+          allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
+        end
+
+        def expect_log_download(number, message)
+          download = Net::HTTPOK.new('1.1', '200', 'OK')
+          allow(download).to receive(:read_body).and_yield(JSON.generate([{ message: }]))
+          expect(log_session).to receive(:get_raw).with("#{log_url}/#{number}").once.and_yield(download)
+        end
+
+        def expect_watch_to_continue
+          expect_log_download(3, "later build log\n")
+          results = satisfy('report both builds once and render the later log') do |output|
+            output.scan(%r{Result of user/repo #(\d+) completed in background}).flatten == %w[1 3] &&
+              output.include?('later build log') && !output.include?('partial test log')
+          end
+          warning = "Warning: Log output omitted for user/repo #1 because temporary storage is full.\n"
+          expect do
+            expect { session.run('token') }.to raise_error(Interrupt)
+          end.to output(warning).to_stderr.and output(results).to_stdout
+        end
+
+        it 'continues watching when creating the spool fails' do
+          allow(Tempfile).to receive(:create).and_call_original
+          expect(Tempfile).to receive(:create).with(spool_prefix, any_args).once.and_raise(Errno::ENOSPC)
+          expect(Tempfile).to receive(:create).with(spool_prefix, any_args).once.and_call_original
+
+          expect_watch_to_continue
+        end
+
+        it 'removes the incomplete spool and continues watching when writing fails' do
+          allow(Tempfile).to receive(:create).and_call_original
+          expect(Tempfile).to receive(:create).with(spool_prefix, any_args).once
+            .and_wrap_original do |create, *args, **kwargs, &use|
+            create.call(*args, **kwargs) do |file|
+              spool_paths << file.path
+              expect(file).to receive(:puts).once.and_wrap_original do |write, *lines|
+                write.call(*lines)
+                raise Errno::ENOSPC
+              end
+              use.call(file)
+            end
+          end
+          expect(Tempfile).to receive(:create).with(spool_prefix, any_args).once.and_call_original
+          expect_log_download(1, "partial test log\n")
+
+          expect_watch_to_continue
+          expect_log_spools_removed
+        end
+      end
+    end
+
     shared_examples 'a rejected background action log' do
       let(:recent_builds) { [completed, live] }
       let(:log_url) { 'https://circleci.com/output/test' }
