@@ -8,20 +8,24 @@ module CircleCI
   module CLI
     module Printer
       class StepPrinter
-        def initialize(steps, pretty: true, verbose: false, log_reader: nil)
+        def initialize(steps, pretty: true, verbose: false, log_reader: nil, log_attempt: nil)
           @groups = steps.map(&:actions).reject(&:empty?).group_by { |actions| actions.first.type }
           @pretty = pretty
           @verbose = verbose
-          @log_reader = log_reader || ->(action, &block) { action.each_log_chunk(&block) }
+          @log_attempt = log_attempt
+          @log_reader = log_reader || ->(action, session, &block) { action.each_log_chunk(session:, &block) }
         end
 
         def write_to(output)
-          if @pretty
-            Tempfile.create('circleci-build', encoding: Encoding::UTF_8) do |file|
-              write_pretty(output, StepTable.new(file))
+          # Net::HTTP retries only before yielding response headers to the log reader.
+          Networking::HTTPClient::Session.open(max_retries: 1) do |session|
+            if @pretty
+              Tempfile.create('circleci-build', encoding: Encoding::UTF_8) do |file|
+                write_pretty(output, StepTable.new(file), session)
+              end
+            else
+              write_compact(output, session)
             end
-          else
-            write_compact(output)
           end
         end
 
@@ -40,21 +44,21 @@ module CircleCI
           Printer.colorize_by_status(name, action.status)
         end
 
-        def write_compact(output)
+        def write_compact(output, session)
           @groups.each_value.with_index do |action_lists, index|
             output.puts unless index.zero?
-            action_lists.each { |actions| actions.each { |action| write_action(output, action) } }
+            action_lists.each { |actions| actions.each { |action| write_action(output, action, session) } }
           end
           output.puts if @groups.empty?
         end
 
-        def write_action(output, action)
+        def write_action(output, action, session)
           output.puts(action_name(action))
           output.flush
           return unless show_log?(action)
 
           ends_with_newline = false
-          each_escaped_chunk(action) do |chunk|
+          each_escaped_chunk(action, session) do |chunk|
             output.write(chunk)
             ends_with_newline = chunk.end_with?("\n")
           end
@@ -62,29 +66,35 @@ module CircleCI
           output.flush
         end
 
-        def write_pretty(output, table)
+        def write_pretty(output, table, session)
           @groups.each do |type, action_lists|
             table.add_header(Printer.colorize_green(Printer.escape_controls(type)))
             action_lists.each do |actions|
               table.add_separator
-              actions.each { |action| add_action(table, action) }
+              actions.each { |action| add_action(table, action, session) }
             end
           end
           table.write_to(output)
         end
 
-        def add_action(table, action)
+        def add_action(table, action, session)
           table.add_action(action_name(action), Printer.format_duration(action.run_time_millis))
-          table.add_log(enum_for(:each_wrapped_line, action)) if show_log?(action)
+          return unless show_log?(action)
+
+          lines = enum_for(:each_wrapped_line, action, session)
+          return table.add_log(lines) unless @log_attempt
+
+          downloaded = @log_attempt.call(action) { table.add_log(lines) }
+          table.add_log([]) unless downloaded
         end
 
         def show_log?(action)
           (@verbose || action.failed?) && action.log_available?
         end
 
-        def each_wrapped_line(action, &write_line)
+        def each_wrapped_line(action, session, &write_line)
           tail = ''
-          each_escaped_chunk(action) do |chunk|
+          each_escaped_chunk(action, session) do |chunk|
             tail = wrap_chunk(tail + chunk, &write_line)
             next unless tail.end_with?("\n")
 
@@ -103,9 +113,9 @@ module CircleCI
           last
         end
 
-        def each_escaped_chunk(action)
+        def each_escaped_chunk(action, session)
           suffix = ''
-          @log_reader.call(action) do |chunk|
+          @log_reader.call(action, session) do |chunk|
             next if chunk.empty?
 
             text = suffix + chunk
