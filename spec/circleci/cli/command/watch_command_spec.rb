@@ -662,6 +662,89 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       end
     end
 
+    shared_examples 'recovering from full temporary storage' do |failure|
+      it "reports the next background result after a spool #{failure} fails" do
+        spool_files = {}
+        first_spool = true
+        prefix = options.verbose ? 'circleci-build' : 'circleci-watch-log'
+        allow(Tempfile).to receive(:create).and_call_original
+        expect(Tempfile).to receive(:create).with(prefix, any_args).twice
+          .and_wrap_original do |create, *args, **kwargs, &use|
+            fail_spool = first_spool
+            first_spool = false
+            raise Errno::ENOSPC if fail_spool && failure == :creation
+
+            create.call(*args, **kwargs) do |file|
+              spool_files[file.path] = file
+              if fail_spool
+                expect(file).to receive(:puts).and_wrap_original do |write, *lines|
+                  write.call(*lines)
+                  raise Errno::ENOSPC
+                end
+              end
+              use.call(file)
+            end
+          end
+
+        subscription = nil
+        allow(client).to receive(:bind).with('private-pusher-id', 'call', subscription_success) do |&callback|
+          subscription = callback
+          subscription.call
+        end
+        expect(session).to receive(:sleep).with(1).ordered do
+          allow(response).to receive(:all).with('user', 'repo').and_return([completed, later_completed])
+          subscription.call
+        end
+        expect(session).to receive(:sleep).with(1).ordered.and_raise(Interrupt)
+        expect(response).to receive(:get).with('user', 'repo', 1).once.and_return(completed_detail)
+        expect(response).to receive(:get).with('user', 'repo', 3).once.and_return(later_detail)
+
+        results = satisfy('print both results with only the later log') do |output|
+          output.scan(%r{Result of user/repo #(\d+) completed in background}).flatten == %w[1 3] &&
+            output.include?('later test log') && !output.include?('partial test log')
+        end
+        warning = "Warning: Log output omitted for build #1 because temporary storage is full.\n"
+        expect do
+          expect { session.run('token') }.to raise_error(Interrupt)
+        end.to output(warning).to_stderr.and output(results).to_stdout
+        spool_files.each do |path, file|
+          expect(file).to be_closed
+          expect(File).not_to exist(path)
+        end
+      end
+    end
+
+    context 'when temporary log storage is full' do
+      let(:recent_builds) { [completed] }
+      let(:completed_detail) { build_with_log(1, 'partial') }
+      let(:later_detail) { build_with_log(3, 'later') }
+
+      def build_with_log(number, log)
+        action = { 'name' => 'Test', 'status' => 'failed', 'output_url' => "https://circleci.com/output/#{log}" }
+        response.new(attributes.merge('build_num' => number, 'status' => 'success', 'steps' => [{ 'actions' => [action] }]))
+      end
+
+      before do
+        log_session = instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil)
+        allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
+        %w[partial later].each do |log|
+          log_response = Net::HTTPOK.new('1.1', '200', 'OK')
+          allow(log_response).to receive(:read_body).and_yield(JSON.generate([{ 'message' => "#{log} test log\n" }]))
+          allow(log_session).to receive(:get_raw).with("https://circleci.com/output/#{log}").and_yield(log_response)
+        end
+      end
+
+      include_examples 'recovering from full temporary storage', :creation
+      include_examples 'recovering from full temporary storage', :write
+
+      context 'in compact mode' do
+        let(:options) { super().dup.tap { |options| options.verbose = false } }
+
+        include_examples 'recovering from full temporary storage', :creation
+        include_examples 'recovering from full temporary storage', :write
+      end
+    end
+
     context 'when rendering a verbose background log' do
       let(:recent_builds) { [completed] }
       let(:log_url) { 'https://circleci.com/output/test' }

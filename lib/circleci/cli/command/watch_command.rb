@@ -129,10 +129,16 @@ module CircleCI
           title = "✅ Result of #{build.project_name} ##{build.build_number} completed in background"
           @build_watcher&.disable_step_line_rewrites unless @options.verbose
           puts Printer::BuildPrinter.header_for(build, title)
+          show_background_steps(build, detail.steps)
+          @repository.mark_as_shown(build.build_number)
+        end
+
+        def show_background_steps(build, steps)
           verbose = @options.verbose
           log_options = verbose ? { log_attempt: method(:retry_log) } : { log_reader: method(:read_compact_log) }
-          Printer::StepPrinter.new(detail.steps, pretty: verbose, verbose: verbose, **log_options).write_to($stdout)
-          @repository.mark_as_shown(build.build_number)
+          Printer::StepPrinter.new(steps, pretty: verbose, verbose: verbose, **log_options).write_to($stdout)
+        rescue Errno::ENOSPC
+          warn "Warning: Log output omitted for build ##{build.build_number} because temporary storage is full."
         end
 
         def read_compact_log(action, session, &)
