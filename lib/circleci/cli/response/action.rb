@@ -35,13 +35,13 @@ module CircleCI
           each_log_chunk.with_object(+'') { |chunk, log| log << chunk }
         end
 
-        def each_log_chunk
-          return enum_for(__method__) unless block_given?
+        def each_log_chunk(session: nil)
+          return enum_for(__method__, session:) unless block_given?
 
           return unless log_available?
 
           first = true
-          read_log_records do |record|
+          read_log_records(session) do |record|
             message = record['message']
             raise Thor::Error, 'Action log record must contain a string message' unless message.is_a?(String)
 
@@ -69,12 +69,22 @@ module CircleCI
 
         private
 
-        def read_log_records(&read_record)
+        def read_log_records(session, &read_record)
+          url = validated_log_url
+          return download_log_records(session, url, &read_record) if session
+
+          Networking::HTTPClient::Session.open { |standalone| download_log_records(standalone, url, &read_record) }
+        end
+
+        def download_log_records(session, url, &read_record)
           records = LogRecords.new
-          Networking::HTTPClient::Session.open do |session|
-            session.get_raw(validated_log_url) { |response| read_log_response(response, records, &read_record) }
+          session.get_raw(url) do |response|
+            read_log_response(response, records, &read_record)
+            records.finish
           end
-          records.finish
+          completed = true
+        ensure
+          session.close unless completed
         end
 
         def read_log_response(response, records, &read_record)
