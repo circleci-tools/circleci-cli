@@ -136,7 +136,7 @@ module CircleCI
           end
 
           def safe_component?(part)
-            !part.empty? && !%w[. ..].include?(part) && !part.match?(/[[:cntrl:]\\:]/)
+            !part.empty? && !%w[. ..].include?(part) && !part.match?(/[[:cntrl:]\\]/)
           end
         end
       end

@@ -5,6 +5,7 @@ module CircleCI
     module Command
       class BuildRepository
         EVICTED_REFRESH_INTERVAL = 5
+        EVICTED_SHOWN_LIMIT = 100
 
         def initialize(username, reponame, branch: nil, user: nil)
           @username = username
@@ -14,7 +15,7 @@ module CircleCI
           @mutex = Mutex.new
           @builds = fetch_builds
           @recent_build_numbers = @builds.to_set(&:build_number)
-          @build_numbers_shown = @builds.select(&:finished?).to_set(&:build_number)
+          @build_numbers_shown = @builds.select(&:finished?).to_h { |build| [build.build_number, true] }
           @evicted_refresh_tick = 0
           @evicted_build_cache = {}
         end
@@ -28,12 +29,11 @@ module CircleCI
         def mark_as_shown(build_number)
           @mutex.synchronize do
             @watched_build_number = nil if @watched_build_number == build_number
-            if @recent_build_numbers.include?(build_number)
-              @build_numbers_shown.add(build_number)
-            else
-              @builds.reject! { |build| build.build_number == build_number }
-              @build_numbers_shown.delete(build_number)
-            end
+            @build_numbers_shown[build_number] = true
+            next if @recent_build_numbers.include?(build_number)
+
+            @builds.reject! { |build| build.build_number == build_number }
+            trim_shown_history
           end
         end
 
@@ -75,8 +75,14 @@ module CircleCI
         def retain_builds(response)
           @recent_build_numbers = response.to_set(&:build_number)
           @builds = (response + @builds.select { |build| retain?(build) }).uniq(&:build_number)
-          @build_numbers_shown.keep_if { |number| @recent_build_numbers.include?(number) }
+          trim_shown_history
           @builds
+        end
+
+        def trim_shown_history
+          evicted = @build_numbers_shown.keys.reject { |number| @recent_build_numbers.include?(number) }
+          overflow = evicted.size - EVICTED_SHOWN_LIMIT
+          evicted.first(overflow).each { |number| @build_numbers_shown.delete(number) } if overflow.positive?
         end
 
         def retain?(build)
@@ -85,7 +91,7 @@ module CircleCI
 
         def pending?(build)
           build.build_number != @watched_build_number &&
-            !@build_numbers_shown.include?(build.build_number) &&
+            !@build_numbers_shown.key?(build.build_number) &&
             (@branch.nil? || build.branch == @branch) &&
             (@user.nil? || build.user == @user)
         end
