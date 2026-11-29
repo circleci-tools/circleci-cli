@@ -17,7 +17,8 @@ module CircleCI
         end
 
         def write_to(output)
-          Networking::HTTPClient::Session.open do |session|
+          # Net::HTTP retries only before yielding response headers to the log reader.
+          Networking::HTTPClient::Session.open(max_retries: 1) do |session|
             if @pretty
               Tempfile.create('circleci-build', encoding: Encoding::UTF_8) do |file|
                 write_pretty(output, StepTable.new(file), session)

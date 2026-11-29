@@ -16,6 +16,26 @@ describe 'Completed action log rendering' do
     end
   end
 
+  it 'retries on a new connection when the reused connection closes before response headers' do
+    connections = [[%w[first first-log], ['second', nil, :disconnect]], [%w[second second-log], %w[third third-log]]]
+    with_log_server(connections) do |origin|
+      output = printer_class.new(steps(origin, 'first', 'second', 'third')).to_s
+
+      expect(output).to match(/first.*first-log.*second.*second-log.*third.*third-log/m)
+      expect(output.scan('second-log').size).to eq(1)
+    end
+  end
+
+  it 'does not replay a log after streaming part of its response' do
+    with_log_server([[['first', 'partial-log', :truncate]]]) do |origin|
+      output = StringIO.new
+      printer = printer_class.new(steps(origin, 'first'), pretty: false)
+
+      expect { printer.write_to(output) }.to raise_error(EOFError)
+      expect(output.string.scan('partial-log').size).to eq(1)
+    end
+  end
+
   { compact: false, pretty: true }.each do |mode, pretty|
     it "retries an interrupted #{mode} log on a new connection and reuses it for the next action" do
       with_log_server([[['first', 'partial-log', :truncate]], [%w[first retried-log], %w[second next-log]]]) do |origin|
@@ -80,14 +100,11 @@ describe 'Completed action log rendering' do
 
   def serve_logs(server, responses)
     connection = server.accept
-    paths = responses.map do |_, message, truncate|
+    paths = responses.map do |_, message, fault|
       request = connection.gets("\r\n\r\n")
       break unless request
 
-      body = JSON.generate([{ message: }])
-      body = body.delete_suffix(']') if truncate
-      length = body.bytesize + (truncate ? 1 : 0)
-      connection.write("HTTP/1.1 200 OK\r\nContent-Length: #{length}\r\n\r\n#{body}")
+      write_log_response(connection, message, truncate: fault == :truncate) unless fault == :disconnect
       request.split[1]
     end
     raise 'Expected the client to close the connection' if !responses.last[2] && connection.gets
@@ -95,6 +112,13 @@ describe 'Completed action log rendering' do
     paths
   ensure
     connection&.close
+  end
+
+  def write_log_response(connection, message, truncate:)
+    body = JSON.generate([{ message: }])
+    length = body.bytesize
+    body = body.delete_suffix(']') if truncate
+    connection.write("HTTP/1.1 200 OK\r\nContent-Length: #{length}\r\n\r\n#{body}")
   end
 
   def localhost_certificate(key)
