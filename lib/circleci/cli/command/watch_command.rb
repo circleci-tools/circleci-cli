@@ -134,17 +134,17 @@ module CircleCI
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_background_log(action)
+        def read_background_log(action, session)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
-            next unless download_background_log(action, file)
+            next unless download_background_log(action, file, session)
 
             file.rewind
             file.each_line { |line| yield JSON.parse(line) }
           end
         end
 
-        def download_background_log(action, file, attempts: BACKGROUND_LOG_ATTEMPTS)
-          action.each_log_chunk { |chunk| file.puts(JSON.generate(chunk)) }
+        def download_background_log(action, file, session, attempts: BACKGROUND_LOG_ATTEMPTS)
+          action.each_log_chunk(session:) { |chunk| file.puts(JSON.generate(chunk)) }
           true
         rescue *WatchRequestErrors::TRANSIENT
           reset_log_file(file)
