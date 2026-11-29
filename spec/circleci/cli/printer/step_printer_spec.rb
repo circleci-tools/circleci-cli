@@ -145,7 +145,7 @@ describe CircleCI::CLI::Printer::StepPrinter, type: :printer do
 
         private
 
-        def each_escaped_chunk(action)
+        def each_escaped_chunk(action, session)
           super do |chunk|
             @log_chunks << WeakRef.new(chunk) if chunk.bytesize > 1024
             yield chunk

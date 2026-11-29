@@ -110,6 +110,20 @@ describe CircleCI::CLI::Command::EnvCommand, type: :command do
 
       expect_command_failure(%w[env list -p owner/repo], 'CircleCI API error (HTTP 404): Not Found')
     end
+
+    it 'reports a rejected set request without printing a confirmation' do
+      expect_any_instance_of(CircleCi::Project).to receive(:add_envvar).with(name: 'FOO', value: 'bar')
+        .and_return(circleci_response({ 'message' => 'Forbidden' }, status: '403'))
+
+      expect_command_failure(%w[env set FOO bar -p owner/repo], 'CircleCI API error (HTTP 403): Forbidden')
+    end
+
+    it 'reports a rejected delete request without printing a confirmation' do
+      expect_any_instance_of(CircleCi::Project).to receive(:delete_envvar).with('FOO')
+        .and_return(circleci_response({ 'message' => 'Not Found' }, status: '404'))
+
+      expect_command_failure(%w[env delete FOO -p owner/repo], 'CircleCI API error (HTTP 404): Not Found')
+    end
   end
 
   def circleci_response(body, status: '200')
@@ -119,6 +133,6 @@ describe CircleCI::CLI::Command::EnvCommand, type: :command do
   def expect_command_failure(arguments, message)
     expect do
       expect { runner.start(arguments) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
-    end.to output("#{message}\n").to_stderr
+    end.to output("#{message}\n").to_stderr.and output('').to_stdout
   end
 end
