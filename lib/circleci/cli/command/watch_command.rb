@@ -11,6 +11,7 @@ module CircleCI
     module Command
       class WatchCommand < BaseCommand # rubocop:disable Metrics/ClassLength
         BACKGROUND_LOG_ATTEMPTS = 2
+        MAX_BACKGROUND_LOG_BYTES = 8 * 1024 * 1024
 
         def self.run(options)
           token = setup_token
@@ -134,18 +135,30 @@ module CircleCI
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_compact_log(action, session)
+        def read_compact_log(action, session, &)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
+            truncated = false
             downloaded = retry_log(action) do
               file.rewind
               file.truncate(0)
-              action.each_log_chunk(session:) { |chunk| file.puts(JSON.generate(chunk)) }
+              truncated = spool_background_log(action, session, file) == :truncated
             end
-            next unless downloaded
-
-            file.rewind
-            file.each_line { |line| yield JSON.parse(line) }
+            replay_background_log(file, truncated:, &) if downloaded
           end
+        end
+
+        def replay_background_log(file, truncated:)
+          file.rewind
+          ends_with_newline = true
+          file.each_line do |line|
+            chunk = JSON.parse(line)
+            yield chunk
+            ends_with_newline = chunk.end_with?("\n") unless chunk.empty?
+          end
+          return unless truncated
+
+          yield "\n" unless ends_with_newline
+          yield "#{Printer::LOG_TRUNCATION_NOTICE}\n"
         end
 
         def retry_log(action, attempts: BACKGROUND_LOG_ATTEMPTS)
@@ -158,6 +171,16 @@ module CircleCI
           warn_background_log_failure?(action)
         rescue Thor::Error, JSON::ParserError
           warn_background_log_failure?(action)
+        end
+
+        def spool_background_log(action, session, file)
+          action.each_log_chunk(session:) do |chunk|
+            record = JSON.generate(chunk)
+            return :truncated if file.pos + record.bytesize + 1 > MAX_BACKGROUND_LOG_BYTES
+
+            file.puts(record)
+          end
+          :complete
         end
 
         def warn_background_log_failure?(action)
