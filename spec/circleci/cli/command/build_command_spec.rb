@@ -90,6 +90,18 @@ describe CircleCI::CLI::Command::BuildCommand, type: :command do
       end
     end
 
+    context 'when the log message contains invalid UTF-8' do
+      let(:response_body) { "[{\"message\":\"invalid \xFF\"}]".b }
+
+      it 'reports the log error on stderr and exits unsuccessfully' do
+        expect do
+          expect do
+            CircleCI::CLI::Runner.start(%w[build -p user/repo -n 1234])
+          end.to raise_error(SystemExit) { |error| expect(error.status).not_to be_zero }
+        end.to output("Action log message must be valid UTF-8\n").to_stderr
+      end
+    end
+
     context 'when the action failed due to an infrastructure error' do
       let(:action_status) { 'infrastructure_fail' }
 
