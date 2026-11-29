@@ -13,12 +13,11 @@ module CircleCI
         end
 
         def actions
-          @hash['actions'].map { |a| Action.new(a) }
+          @actions ||= @hash['actions'].map { |a| Action.new(a) }
         end
 
         def status
-          acts = actions
-          precedence_status(acts) || (all_skipped?(acts) ? 'not_run' : 'success')
+          @status ||= precedence_status(actions) || (all_skipped?(actions) ? 'not_run' : 'success')
         end
 
         PRECEDENCE = [[:running?, 'running'], [:failed?, 'failed'], [:canceled?, 'canceled']].freeze
