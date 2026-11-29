@@ -597,6 +597,80 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       end
     end
 
+    context 'when rendering a verbose background log' do
+      let(:recent_builds) { [completed] }
+      let(:log_url) { 'https://circleci.com/output/test' }
+      let(:action) { { 'name' => 'Test', 'type' => 'test', 'status' => 'success', 'output_url' => log_url } }
+      let(:earlier_log_url) { 'https://circleci.com/output/setup' }
+      let(:detail) do
+        earlier_action = action.merge('name' => 'Setup', 'output_url' => earlier_log_url)
+        steps = [{ 'actions' => [earlier_action, action] }]
+        response.new(attributes.merge('build_num' => 1, 'status' => 'success', 'steps' => steps))
+      end
+      let(:log_session) { instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil) }
+
+      before do
+        allow(response).to receive(:get).with('user', 'repo', 1).and_return(detail)
+        allow(session).to receive(:sleep).with(1).and_raise(Interrupt)
+        allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
+        allow(log_session).to receive(:get_raw).with(earlier_log_url).and_yield(log_response("setup log\n"))
+      end
+
+      def log_response(message, error: nil)
+        response = Net::HTTPOK.new('1.1', '200', 'OK')
+        allow(response).to receive(:read_body) do |&read|
+          read.call(JSON.generate([{ message: }]))
+          raise error if error
+        end
+        response
+      end
+
+      def expected_result(steps)
+        title = '✅ Result of user/repo #1 completed in background'
+        header = CircleCI::CLI::Printer::BuildPrinter.header_for(completed, title)
+        table = CircleCI::CLI::Printer::StepPrinter.new(steps, verbose: true).to_s
+        "#{header}\n#{table}\n"
+      end
+
+      it 'renders a large log with just the table spool' do
+        message = (1..5000).map { |number| "Log line #{number} – #{'x' * 130}" }.join("\n")
+        download = log_response(message)
+        allow(log_session).to receive(:get_raw).with(log_url).and_yield(download)
+        expected = expected_result(detail.steps)
+
+        expect(Tempfile).to receive(:create).with('circleci-build', encoding: Encoding::UTF_8).once.and_call_original
+        expect(log_session).to receive(:get_raw).with(log_url).once.and_yield(download)
+
+        expect { expect { session.run('token') }.to raise_error(Interrupt) }.to output(expected).to_stdout
+      end
+
+      it 'discards partial lines and their width before retrying a log' do
+        download = log_response("first line\nsecond line")
+        allow(log_session).to receive(:get_raw).with(log_url).and_yield(download)
+        expected = expected_result(detail.steps)
+        partial = log_response("first line\n#{'x' * 120}\nsecond line\r", error: Net::ReadTimeout.new)
+
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(partial)
+        expect(log_session).to receive(:get_raw).with(log_url).ordered.and_yield(download)
+
+        expect do
+          expect { session.run('token') }.to raise_error(Interrupt)
+        end.to output(expected).to_stdout.and output('').to_stderr
+      end
+
+      it 'warns once and renders the table without a partial log when both attempts fail' do
+        allow(log_session).to receive(:get_raw).with(log_url).and_yield(log_response(''))
+        expected = expected_result(detail.steps)
+        partial = log_response("#{'x' * 120}\npartial line\nunfinished", error: Net::ReadTimeout.new)
+
+        expect(log_session).to receive(:get_raw).with(log_url).twice.and_yield(partial)
+
+        expect do
+          expect { session.run('token') }.to raise_error(Interrupt)
+        end.to output(expected).to_stdout.and output("Warning: Could not download log for Test.\n").to_stderr
+      end
+    end
+
     shared_examples 'retrying a background detail request' do
       it 'starts the live build and reports other completions while retrying a failed detail request' do
         expect(response).to receive(:get).with('user', 'repo', 1).ordered.and_raise(SocketError)
