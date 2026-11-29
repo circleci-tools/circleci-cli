@@ -16,16 +16,18 @@ describe 'Completed action log rendering' do
     end
   end
 
-  it 'retries the interrupted download on a new connection and reuses it for the next action' do
-    with_log_server([[['first', 'partial-log', :truncate]], [%w[first retried-log], %w[second next-log]]]) do |origin|
-      watch = CircleCI::CLI::Command::WatchCommand.new(OpenStruct.new, nil)
-      printer = printer_class.new(steps(origin, 'first', 'second'), pretty: false,
-                                     log_reader: watch.method(:read_background_log))
+  { compact: false, pretty: true }.each do |mode, pretty|
+    it "retries an interrupted #{mode} log on a new connection and reuses it for the next action" do
+      with_log_server([[['first', 'partial-log', :truncate]], [%w[first retried-log], %w[second next-log]]]) do |origin|
+        watch = CircleCI::CLI::Command::WatchCommand.new(OpenStruct.new, nil)
+        log_options = pretty ? { log_attempt: watch.method(:retry_log) } : { log_reader: watch.method(:read_compact_log) }
+        printer = printer_class.new(steps(origin, 'first', 'second'), pretty:, **log_options)
 
-      output = printer.to_s
+        output = printer.to_s
 
-      expect(output).to match(/first.*retried-log.*second.*next-log/m)
-      expect(output).not_to include('partial-log')
+        expect(output).to match(/first.*retried-log.*second.*next-log/m)
+        expect(output).not_to include('partial-log')
+      end
     end
   end
 

@@ -129,37 +129,35 @@ module CircleCI
           @build_watcher&.disable_step_line_rewrites unless @options.verbose
           puts Printer::BuildPrinter.header_for(build, title)
           verbose = @options.verbose
-          Printer::StepPrinter.new(detail.steps, pretty: verbose, verbose: verbose,
-                                                 log_reader: method(:read_background_log)).write_to($stdout)
+          log_options = verbose ? { log_attempt: method(:retry_log) } : { log_reader: method(:read_compact_log) }
+          Printer::StepPrinter.new(detail.steps, pretty: verbose, verbose: verbose, **log_options).write_to($stdout)
           @repository.mark_as_shown(build.build_number)
         end
 
-        def read_background_log(action, session)
+        def read_compact_log(action, session)
           Tempfile.create('circleci-watch-log', binmode: true) do |file|
-            next unless download_background_log(action, file, session)
+            downloaded = retry_log(action) do
+              file.rewind
+              file.truncate(0)
+              action.each_log_chunk(session:) { |chunk| file.puts(JSON.generate(chunk)) }
+            end
+            next unless downloaded
 
             file.rewind
             file.each_line { |line| yield JSON.parse(line) }
           end
         end
 
-        def download_background_log(action, file, session, attempts: BACKGROUND_LOG_ATTEMPTS)
-          action.each_log_chunk(session:) { |chunk| file.puts(JSON.generate(chunk)) }
+        def retry_log(action, attempts: BACKGROUND_LOG_ATTEMPTS)
+          yield
           true
         rescue *WatchRequestErrors::TRANSIENT
-          reset_log_file(file)
           attempts -= 1
           retry if attempts.positive?
 
           warn_background_log_failure?(action)
         rescue Thor::Error, JSON::ParserError
-          reset_log_file(file)
           warn_background_log_failure?(action)
-        end
-
-        def reset_log_file(file)
-          file.rewind
-          file.truncate(0)
         end
 
         def warn_background_log_failure?(action)

@@ -8,11 +8,12 @@ module CircleCI
   module CLI
     module Printer
       class StepPrinter
-        def initialize(steps, pretty: true, verbose: false, log_reader: nil)
+        def initialize(steps, pretty: true, verbose: false, log_reader: nil, log_attempt: nil)
           @groups = steps.map(&:actions).reject(&:empty?).group_by { |actions| actions.first.type }
           @pretty = pretty
           @verbose = verbose
-          @log_reader = log_reader
+          @log_attempt = log_attempt
+          @log_reader = log_reader || ->(action, session, &block) { action.each_log_chunk(session:, &block) }
         end
 
         def write_to(output)
@@ -77,7 +78,13 @@ module CircleCI
 
         def add_action(table, action, session)
           table.add_action(action_name(action), Printer.format_duration(action.run_time_millis))
-          table.add_log(enum_for(:each_wrapped_line, action, session)) if show_log?(action)
+          return unless show_log?(action)
+
+          lines = enum_for(:each_wrapped_line, action, session)
+          return table.add_log(lines) unless @log_attempt
+
+          downloaded = @log_attempt.call(action) { table.add_log(lines) }
+          table.add_log([]) unless downloaded
         end
 
         def show_log?(action)
@@ -105,15 +112,9 @@ module CircleCI
           last
         end
 
-        def read_log(action, session, &)
-          return @log_reader.call(action, session, &) if @log_reader
-
-          action.each_log_chunk(session:, &)
-        end
-
         def each_escaped_chunk(action, session)
           suffix = ''
-          read_log(action, session) do |chunk|
+          @log_reader.call(action, session) do |chunk|
             next if chunk.empty?
 
             text = suffix + chunk
