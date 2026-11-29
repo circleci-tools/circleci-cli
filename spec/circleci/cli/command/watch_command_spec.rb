@@ -557,7 +557,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
       allow(response).to receive(:all).with('user', 'repo').and_return([background], recent_builds)
     end
 
-    context 'when a background action log contains invalid JSON' do
+    shared_examples 'a rejected background action log' do
       let(:recent_builds) { [completed, live] }
       let(:log_url) { 'https://circleci.com/output/test' }
       let(:action) { { 'name' => 'Test', 'status' => 'failed', 'output_url' => log_url } }
@@ -582,7 +582,7 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         expect(response).to receive(:get).with('user', 'repo', 3).once.and_return(later_completed)
 
         log_response = Net::HTTPOK.new('1.1', '200', 'OK')
-        allow(log_response).to receive(:read_body).and_yield('[{"message":"partial test log"}')
+        allow(log_response).to receive(:read_body).and_yield(log_body)
         log_session = instance_double(CircleCI::CLI::Networking::HTTPClient::Session, close: nil)
         allow(CircleCI::CLI::Networking::HTTPClient::Session).to receive(:new).and_return(log_session)
         expect(log_session).to receive(:get_raw).with(log_url).once.and_yield(log_response)
@@ -594,6 +594,19 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
         expect do
           expect { session.run('token') }.to raise_error(Interrupt)
         end.to output("Warning: Could not download log for Test.\n").to_stderr.and output(results).to_stdout
+      end
+    end
+
+    {
+      'truncated JSON' => '',
+      'a missing message' => ',{}]',
+      'a null message' => ',{"message":null}]',
+      'a numeric message' => ',{"message":42}]'
+    }.each do |description, suffix|
+      context "when a background action log contains #{description}" do
+        let(:log_body) { '[{"message":"partial test log"}' + suffix }
+
+        include_examples 'a rejected background action log'
       end
     end
 

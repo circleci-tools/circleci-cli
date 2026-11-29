@@ -42,8 +42,11 @@ module CircleCI
 
           first = true
           read_log_records do |record|
+            message = record['message']
+            raise Thor::Error, 'Action log record must contain a string message' unless message.is_a?(String)
+
             yield "\n" unless first
-            yield record.fetch('message').gsub("\r\n", "\n").gsub("\e[A\r\e[2K", '')
+            yield message.gsub("\r\n", "\n").gsub("\e[A\r\e[2K", '')
             first = false
           end
         end
