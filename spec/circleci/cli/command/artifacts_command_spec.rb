@@ -86,14 +86,25 @@ describe CircleCI::CLI::Runner, 'artifacts' do
     expect { described_class.start(args) }.to output(/report\\x61C\\x202Efdp\.exe/).to_stdout
   end
 
-  it 'escapes bidirectional controls in the download summary while keeping the real extension visible' do
+  it 'matches a glob over the visible parts of a path and escapes controls in the download summary' do
     bidi_path = "report\u061C\u202Efdp.exe"
     stub_artifacts(artifact(0, path: bidi_path))
     stub_download(url, 'payload')
 
     Dir.mktmpdir do |destination|
-      expect { described_class.start(download_args(destination, filter: bidi_path)) }
+      expect { described_class.start(download_args(destination, filter: 'report*fdp.exe')) }
         .to output(/Downloaded 1 artifact.*report\\x61C\\x202Efdp\.exe/m).to_stdout
+      expect(File.read(File.join(destination, job_id, '0', bidi_path))).to eq('payload')
+    end
+  end
+
+  it 'does not match the escaped display path as a download glob' do
+    stub_artifacts(artifact(0, path: "report\u061C\u202Efdp.exe"))
+    expect(client::Session).not_to receive(:new).with(max_retries: 0)
+
+    Dir.mktmpdir do |destination|
+      expect { described_class.start(download_args(destination, filter: 'report\x61C\x202Efdp.exe')) }
+        .to output("No artifacts matched the download filter.\n").to_stdout
     end
   end
 
