@@ -33,8 +33,11 @@ include builds across branches.
 ## Build selection and output
 
 - `build`, `cancel`, and `retry` prompt for a positive build number if you omit
-  `--build`. For `build` and `retry`, `--last` selects the most recent failed
-  build for the project instead of prompting.
+  `--build`, unless you use `--last` with `build` or `retry`.
+- For `build` and `retry`, `--last` selects the highest build number among the
+  recent failed builds CircleCI returns for the project, across all branches.
+  If you also pass `--build`, its value must be a positive integer, and
+  `--last` takes precedence.
 - `browse` opens the project page when you omit `--build`.
 - `projects`, `builds`, and `build` use formatted output by default. Pass
   `--no-pretty` for compact output.
