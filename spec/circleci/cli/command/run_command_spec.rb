@@ -213,9 +213,7 @@ describe CircleCI::CLI::Runner, 'run' do
 
       expect(report).to end_with("- kept\n      #{kept_message}#{summary::TRUNCATION_NOTICE}")
       expect(report).not_to include('dropped')
-      # One extra close beyond the baseline 3 (title/workflows, workflow jobs, test session) for the
-      # abandoned connection, on top of the worker's own close once its queue is drained.
-      expect(session).to have_received(:close).exactly(4).times
+      expect(session).to have_received(:close).exactly(3).times
     end
 
     it 'reads the full response when the report stays within the output budget' do
@@ -260,6 +258,35 @@ describe CircleCI::CLI::Runner, 'run' do
 
         ending = Regexp.escape("#{retained}#{summary::TRUNCATION_NOTICE}\n")
         expect { described_class.start(args) }.to output(/#{ending}\z/).to_stdout
+      end
+
+      it 'returns retained failures and closes a later session while its response is still blocked' do
+        limit = retained.bytesize + summary::TRUNCATION_NOTICE.bytesize + 1
+        stub_const("#{summary}::MAX_OUTPUT_BYTES", limit)
+        allow(client::Session).to receive(:new).with(max_retries: 1) { instance_double(client::Session, close: nil) }
+        started = Queue.new
+        release = Queue.new
+        canceled_session = nil
+        records = ['first', 'second', 'x' * limit].map { |name| "#{JSON.generate(name:, result: 'failure')}\n" }
+        response = Net::HTTPOK.new('1.1', '200', '')
+        allow(response).to receive(:read_body).and_yield(records.join)
+        renderer = summary.new do |worker_session, job_id, &read|
+          if job_id == unit_id
+            canceled_session = started.pop
+            read.call(response)
+          else
+            started << worker_session
+            release.pop
+          end
+        end
+        groups = [['checks', [failed_job(unit_id, 'unit'), failed_job(integration_id, 'integration')]]]
+
+        report = Timeout.timeout(5) { renderer.render(groups) }
+
+        expect(report).to eq(retained + summary::TRUNCATION_NOTICE)
+        expect(canceled_session).to have_received(:close).once
+      ensure
+        release&.push(nil)
       end
 
       it 'reports the error with job context when output budget remains' do
