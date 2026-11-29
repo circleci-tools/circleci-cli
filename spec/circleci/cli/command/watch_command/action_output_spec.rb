@@ -16,6 +16,31 @@ describe CircleCI::CLI::Command::ActionOutput do
     expect(session).to receive(:get_raw).with(url, { 'Range' => "bytes=#{offset}-" }).ordered.and_yield(response)
   end
 
+  def expect_unsatisfied_range(offset, length)
+    response = Net::HTTPRangeNotSatisfiable.new('1.1', '416', 'Range Not Satisfiable')
+    response['Content-Range'] = "bytes */#{length}"
+    allow(response).to receive(:read_body).and_yield('Range Not Satisfiable')
+    expect(session).to receive(:get_raw).with(url, { 'Range' => "bytes=#{offset}-" }).ordered.and_yield(response)
+  end
+
+  it 'retries from the same offset when a 416 response advertises unread bytes' do
+    log = "#{'a' * 99}\n"
+    expect_unsatisfied_range(0, 100)
+    expect_full_response(0, log)
+
+    expect(action_output.finish_output?(&write_output)).to be(true)
+    expect(output).to eq(log)
+  end
+
+  it 'completes when a 416 response confirms the requested offset is at the end' do
+    expect_full_response(0, "prefix\n")
+    expect_unsatisfied_range(7, 7)
+
+    expect(action_output.read(&write_output)).to eq(:complete)
+    expect(action_output.finish_output?(&write_output)).to be(true)
+    expect(output).to eq("prefix\n")
+  end
+
   it 'streams the unread suffix of full responses and finalizes without duplicating output' do
     expect_full_response(0, "prefix\n")
     expect_full_response(7, 'pre', "fix\nsuffix\n")

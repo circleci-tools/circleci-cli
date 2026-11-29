@@ -10,6 +10,7 @@ module CircleCI
         LINE_BUFFER_LIMIT = 64 * 1024
         OUTPUT_SUFFIX = /(?:\r|[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/n
         CONTENT_RANGE = %r{\Abytes (\d+)-(\d+)/(\d+|\*)\z}i
+        UNSATISFIED_CONTENT_RANGE = %r{\Abytes \*/(\d+)\z}i
 
         def initialize(url, session)
           @url = url
@@ -55,16 +56,18 @@ module CircleCI
 
           successful = output_response?(response)
           read_body(response, successful, &)
-          return :retry unless successful || response.is_a?(Net::HTTPRangeNotSatisfiable)
+          return output_status if successful
 
-          output_status
+          response.is_a?(Net::HTTPRangeNotSatisfiable) ? output_status(response['Content-Range']) : :retry
         end
 
         def read_full_output(response, &)
           read_body(response, true, skip: @read_byte, &).zero? ? output_status : :retry
         end
 
-        def output_status
+        def output_status(content_range = nil)
+          range = UNSATISFIED_CONTENT_RANGE.match(content_range)
+          @output_length = range[1].to_i if range
           @output_length && @read_byte < @output_length ? :retry : :complete
         end
 
