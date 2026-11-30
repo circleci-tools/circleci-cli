@@ -21,9 +21,26 @@ circleci-cli is a CLI tool for [Circle CI](https://circleci.com).
 
 ## Installation
 
+Install the released gem from RubyGems with Ruby 3.3 or newer:
+
 ```sh
 $ gem install circleci-cli
 ```
+
+The `run`, `artifacts`, `approve`, and `env` commands were added after
+v4.0.4. To try them from source, use the Ruby version
+in [`.ruby-version`](.ruby-version) and the Bundler version listed under
+`BUNDLED WITH` in [`Gemfile.lock`](Gemfile.lock):
+
+```sh
+git clone https://github.com/circleci-tools/circleci-cli.git
+cd circleci-cli
+bin/setup
+bundle exec ruby -Ilib exe/circleci-cli help
+```
+
+From the checkout, replace `circleci-cli` in the examples with
+`bundle exec ruby -Ilib exe/circleci-cli`.
 
 set the `CIRCLE_CI_TOKEN` environment variable. (optional)
 
