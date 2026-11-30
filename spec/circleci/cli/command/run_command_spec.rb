@@ -347,7 +347,7 @@ describe CircleCI::CLI::Runner, 'run' do
       expect { described_class.start(args) }.to output(/No uploaded test results\./).to_stdout
     end
 
-    it 'bounds concurrent test requests and preserves order after retrying a partial response' do
+    it 'refills test requests while the fourth job is blocked and preserves order after a retry' do
       server = TCPServer.new('127.0.0.1', 0)
       sockets = []
       allow(client::Session).to receive(:new).with(max_retries: 1).and_call_original
@@ -377,7 +377,9 @@ describe CircleCI::CLI::Runner, 'run' do
         4.times { sockets << server.accept }
         workers = sockets.last(4).to_h { |socket| [read_request(socket), socket] }
         expect(workers.keys).to match_array((1..4).map { |id| "jobs/#{id}/tests" })
+        expect(IO.select([server], nil, nil, 0)).to be_nil
 
+        fourth = workers.delete('jobs/4/tests')
         workers.to_a.reverse_each do |path, socket|
           id = path.split('/')[1]
           write_response(socket, { 'name' => "failure-#{id}", 'result' => 'failure' })
@@ -398,6 +400,8 @@ describe CircleCI::CLI::Runner, 'run' do
         expect(retried.read).to eq('')
         expect(IO.select([server], nil, nil, 0)).to be_nil
 
+        write_response(fourth, { 'name' => 'failure-4', 'result' => 'failure' })
+        expect(fourth.read).to eq('')
         report = summary.value.split("Failed tests\n\n").last
         expect(report.lines.map(&:strip)).to eq(
           ['checks', 'job-1', '- failure-1', 'job-2', '- failure-2', 'job-3', '- failure-3',
