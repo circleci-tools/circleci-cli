@@ -85,24 +85,22 @@ describe CircleCI::CLI::Networking::HTTPClient, type: :networking do
       expect(second).to have_received(:close)
     end
 
-    it 'evicts the least recently used origin once the bound is exceeded' do
-      first = stub_session
-      second = stub_session
-      third = stub_session
-      allow(session_class).to receive(:new).and_return(first, second, third)
-      allow(first).to receive(:get_raw)
-      allow(second).to receive(:get_raw)
-      allow(third).to receive(:get_raw)
+    it 'keeps at most four sessions across origins by default' do
+      sessions = Array.new(5) { stub_session }
+      allow(session_class).to receive(:new).and_return(*sessions)
+      sessions.each { |session| allow(session).to receive(:get_raw) }
 
-      described_class.open(limit: 2) do |pool|
-        pool.get_raw('https://a.example.com/')
-        pool.get_raw('https://b.example.com/')
-        pool.get_raw('https://c.example.com/')
+      described_class.open do |pool|
+        (1..4).each { |number| pool.get_raw("https://host-#{number}.example.com/") }
+        sessions.each { |session| expect(session).not_to have_received(:close) }
+
+        pool.get_raw('https://host-5.example.com/')
+        expect(sessions.last).to have_received(:get_raw).with('https://host-5.example.com/', {})
+        expect(sessions.first).to have_received(:close).once
+        sessions.drop(1).each { |session| expect(session).not_to have_received(:close) }
       end
 
-      expect(first).to have_received(:close)
-      expect(second).to have_received(:close)
-      expect(third).to have_received(:close)
+      sessions.each { |session| expect(session).to have_received(:close).once }
     end
 
     it 'evicts an idle session while leaving a checked-out session open' do

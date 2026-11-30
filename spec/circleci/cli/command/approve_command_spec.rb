@@ -28,13 +28,16 @@ describe CircleCI::CLI::Runner, 'approve' do
   end
 
   def stub_search(*workflows)
-    body = {
-      scope: { project_ids: [checks_id], from: '2026-01-01T11:59:59Z', to: '2026-01-01T12:00:01Z' },
-      filter: '', order_by: '', page: { limit: 20, cursor: '' }, include: ['workflows.pending_approvals']
-    }
     nested = { 'is_truncated' => false, 'items' => workflows, 'total_count' => workflows.length }
     run = { 'id' => run_id, 'attributes' => { 'workflows' => nested } }
-    response = json_response('data' => [run], 'page' => { 'next' => nil })
+    stub_search_page('', json_response('data' => [run], 'page' => { 'next' => nil }))
+  end
+
+  def stub_search_page(cursor, response)
+    body = {
+      scope: { project_ids: [checks_id], from: '2026-01-01T11:59:59Z', to: '2026-01-01T12:00:01Z' },
+      filter: '', order_by: '', page: { limit: 20, cursor: }, include: ['workflows.pending_approvals']
+    }
     allow(session).to receive(:post_raw).with("#{base}/runs/search", headers, body).and_return(response)
   end
 
@@ -76,19 +79,51 @@ describe CircleCI::CLI::Runner, 'approve' do
     expect { described_class.start(['approve', run_id]) }.to output("No pending approval jobs found.\n").to_stdout
   end
 
+  it 'approves the matching job when the requested run is on a later search page' do
+    other_run = { 'id' => checks_id }
+    stub_search_page('', json_response('data' => [other_run], 'page' => { 'next' => 'next-page' }))
+    pending_workflows = { 'is_truncated' => false, 'items' => [workflow('deploy', approval_job('approve'))] }
+    run = { 'id' => run_id, 'attributes' => { 'workflows' => pending_workflows } }
+    stub_search_page('next-page', json_response('data' => [run], 'page' => { 'next' => nil }))
+    stub_post("approvals/#{approval_id}/approve")
+
+    expect { described_class.start(['approve', run_id, '--job', 'approve']) }
+      .to output("Approved approve in workflow deploy.\n").to_stdout
+    expect(session).to have_received(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers).once
+  end
+
+  it 'reports an error when the run search keeps returning another page' do
+    response = json_response('data' => [], 'page' => { 'next' => 'next-page' })
+    stub_search_page('', response)
+    stub_search_page('next-page', response)
+    expect(session).not_to receive(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
+
+    expect do
+      expect { described_class.start(['approve', run_id, '--job', 'approve']) }.to raise_error(SystemExit) { |error|
+        expect(error.status).to eq(1)
+      }
+    end.to output("Too many run search pages.\n").to_stderr.and output('').to_stdout
+  end
+
   it 'escapes control characters in the listed workflow and job names' do
     stub_search(workflow("deplo\ry", approval_job("appro\eve")))
 
     expect { described_class.start(['approve', run_id]) }.to output(/deplo\\x0Dy.*appro\\x1Bve/m).to_stdout
   end
 
-  it 'approves the pending job matching the given name' do
+  it 'approves the matching pending job in a separate session after closing the search session' do
     stub_search(workflow('checks'), workflow('deploy', approval_job('approve')))
-    stub_post("approvals/#{approval_id}/approve")
+    approval_session = instance_double(client::Session)
+    response = Net::HTTPNoContent.new('1.1', '204', '')
+    expect(client::Session).to receive(:new).with(max_retries: 1).ordered.and_return(session)
+    expect(session).to receive(:close).ordered
+    expect(client::Session).to receive(:new).with(max_retries: 1).ordered.and_return(approval_session)
+    expect(approval_session).to receive(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
+                                                 .ordered.and_return(response)
+    expect(approval_session).to receive(:close).ordered
 
     expect { described_class.start(['approve', run_id, '--job', 'approve']) }
       .to output("Approved approve in workflow deploy.\n").to_stdout
-    expect(session).to have_received(:post_raw).with("#{base}/approvals/#{approval_id}/approve", headers)
   end
 
   it 'escapes control characters in the approval confirmation message' do
