@@ -43,20 +43,23 @@ module CircleCI
           end
         end
 
-        def output_response?(response)
-          response.is_a?(Net::HTTPPartialContent) || (@read_byte.zero? && response.is_a?(Net::HTTPSuccess))
-        end
-
         def read_output(response, &)
           return read_full_output(response, &) if response.is_a?(Net::HTTPOK)
 
           content_range = response['Content-Range'] if response.is_a?(Net::HTTPPartialContent)
           return read_range(response, content_range, &) if content_range
 
-          successful = output_response?(response)
-          read_body(response, successful, &)
-          return :retry unless successful || response.is_a?(Net::HTTPRangeNotSatisfiable)
+          read_unranged_output(response, &)
+        end
 
+        def read_unranged_output(response, &)
+          successful = response.is_a?(Net::HTTPPartialContent) || (@read_byte.zero? && response.is_a?(Net::HTTPSuccess))
+          read_body(response, successful, &)
+          unsatisfied = response.is_a?(Net::HTTPRangeNotSatisfiable)
+          return :retry unless successful || unsatisfied
+
+          length = %r{\Abytes \*/(\d+)\z}i.match(response['Content-Range']) if unsatisfied
+          @output_length = length[1].to_i if length
           output_status
         end
 
