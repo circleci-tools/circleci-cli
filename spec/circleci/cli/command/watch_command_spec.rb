@@ -1105,6 +1105,28 @@ describe CircleCI::CLI::Command::WatchCommand, type: :command do
     context 'with verbose enabled' do
       let(:verbose) { true }
 
+      it 'discards a log with invalid UTF-8 and continues reporting completed builds' do
+        download = Net::HTTPOK.new('1.1', '200', 'OK')
+        body = "[{\"message\":\"partial log\"},{\"message\":\"invalid \xFF\"}]".b
+        allow(download).to receive(:read_body).and_yield(body)
+        expect(log_session).to receive(:get_raw).with('https://circleci.com/output/test').once.and_yield(download)
+        next_build = instance_double(CircleCI::CLI::Response::Build, finished?: true, build_number: 43,
+                                                                    project_name: 'user/repo')
+        next_detail = instance_double(CircleCI::CLI::Response::Build, steps: [])
+        expect(CircleCI::CLI::Printer::BuildPrinter).to receive(:header_for)
+          .with(next_build, a_string_including('Result of user/repo #43 completed in background'))
+          .and_return('next build header')
+        expect(repository).to receive(:mark_as_shown).with(43)
+
+        expect do
+          session.send(:show_interrupted_build_results, [finished_build, next_build],
+                       { 42 => response_build, 43 => next_detail })
+        end.to output("Warning: Could not download log for Test.\n").to_stderr
+          .and output(satisfy do |output|
+            output.match?(/header output.*Test.*next build header/m) && !output.include?('partial log')
+          end).to_stdout
+      end
+
       it 'prints both successful and failed action logs with control characters escaped' do
         expect(CircleCI::CLI::Response::Build).not_to receive(:get)
 
