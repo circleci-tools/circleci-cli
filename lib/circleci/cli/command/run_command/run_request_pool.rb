@@ -12,15 +12,26 @@ module CircleCI
           items.each_slice(LIMIT) { |batch| each_batch(batch, fetch_item, &) }
         end
 
-        def self.fetch(items, &fetch_item)
+        def self.fetch(items, &)
           pending = Queue.new(items.each_with_index).tap(&:close)
           results = Array.new(items.size)
-          workers = Array.new([items.size, LIMIT].min) do
-            Thread.new { fetch_pending(pending, results, &fetch_item) }
-          end
-          workers.each(&:join)
+          fetch_workers(pending, results, &)
           results.each { |result| raise result if result.is_a?(StandardError) }
           results
+        end
+
+        def self.fetch_workers(pending, results, &)
+          workers = []
+          # Defer interrupts while registering workers and while shutting them down.
+          Thread.handle_interrupt(Exception => :never) do
+            [results.size, LIMIT].min.times do
+              workers << Thread.new { run_fetch_worker(pending, results, &) }
+            end
+            Thread.handle_interrupt(Exception => :immediate) { workers.each(&:join) }
+          ensure
+            pending.clear
+            cancel_workers(workers)
+          end
         end
 
         def self.each_batch(batch, fetch_item)
@@ -32,17 +43,23 @@ module CircleCI
         end
 
         def self.cancel_workers(workers)
-          workers.each do |worker|
-            worker.report_on_exception = false
-            worker.raise(RequestCanceled)
+          Thread.handle_interrupt(Exception => :never) do
+            workers.each do |worker|
+              worker.report_on_exception = false
+              worker.raise(RequestCanceled)
+            end
+            errors = workers.filter_map(&method(:join_canceled_worker))
+            raise errors.first unless errors.empty?
           end
-          workers.each(&method(:join_canceled_worker))
         end
 
         def self.join_canceled_worker(worker)
           worker.join
+          nil
         rescue RequestCanceled
           nil
+        rescue Exception => e # rubocop:disable Lint/RescueException -- Join every worker before propagating an error.
+          e
         end
 
         def self.fetch_one(item, fetch_item)
@@ -56,19 +73,30 @@ module CircleCI
           e
         end
 
+        def self.run_fetch_worker(pending, results, &)
+          Thread.handle_interrupt(Exception => :immediate, RequestCanceled => :never) do
+            fetch_pending(pending, results, &)
+          end
+        rescue RequestCanceled
+          nil
+        end
+
         def self.fetch_pending(pending, results)
           Networking::HTTPClient::Session.open(max_retries: 1) do |session|
             while (entry = pending.pop)
               item, index = entry
-              results[index] = yield(session, item)
+              results[index] = Thread.handle_interrupt(RequestCanceled => :immediate) { yield(session, item) }
             end
           rescue StandardError => e
+            raise if e.is_a?(RequestCanceled)
+
             pending.clear
             results[index] = e
           end
         end
 
-        private_class_method :each_batch, :cancel_workers, :join_canceled_worker, :fetch_one, :fetch_pending
+        private_class_method :fetch_workers, :each_batch, :cancel_workers, :join_canceled_worker, :fetch_one,
+                             :run_fetch_worker, :fetch_pending
       end
     end
   end

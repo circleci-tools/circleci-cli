@@ -3,6 +3,15 @@
 require 'spec_helper'
 
 describe CircleCI::CLI::Response::Step do
+  it 'reuses the action array and evaluates status once per snapshot' do
+    step = described_class.new('actions' => [{ 'status' => 'running' }])
+    actions = step.actions
+    expect(actions.first).to receive(:running?).once.and_call_original
+
+    2.times { expect(step.status).to eq('running') }
+    expect(step.actions).to equal(actions)
+  end
+
   describe '#status' do
     subject(:status) { described_class.new('actions' => actions).status }
 

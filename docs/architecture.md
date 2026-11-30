@@ -43,9 +43,12 @@ downloads a run's artifacts through the CircleCI v3 API, using the same
 `run`. Listing artifacts and downloading them both fan out across jobs through
 [RunRequestPool](../lib/circleci/cli/command/run_command/run_request_pool.rb),
 which runs up to `LIMIT` worker threads over a shared queue. Downloads share a
-[SessionPool](../lib/circleci/cli/networking/http_client.rb) that keeps one
-HTTPS connection alive per origin so redirected artifact URLs on the same host
-don't reconnect for every file.
+[SessionPool](../lib/circleci/cli/networking/http_client.rb) with a default
+limit of four HTTP sessions total across all origins. When all existing
+sessions for an origin are busy and the pool has capacity, it can open another
+connection to that origin. This lets up to four downloads from a single origin
+run concurrently by default. When a response finishes, its session returns to
+the pool, where a later request to the same origin reuses it if it is idle.
 [Download](../lib/circleci/cli/command/artifacts_command/download.rb) streams
 each artifact into a temp file and only renames it into place once the
 download finishes, walking the destination path through already-opened
@@ -56,9 +59,22 @@ write.
 
 [ApproveCommand](../lib/circleci/cli/command/approve_command.rb) also builds
 on `RunLookup` to list a run's pending `approval`-type jobs grouped by
-workflow. With `--job NAME`, it looks up that job's `approval_request_id` and
-POSTs to the CircleCI workflow approve endpoint through the same `Session`
-used for GET requests.
+workflow. One HTTP session fetches the run with `GET /api/v3/runs/:id` and
+uses its project ID and creation time to query `POST /api/v3/runs/search`
+with `workflows.pending_approvals` included. Each pending approval entry's
+`id` is the approval job UUID.
+
+If the search returns no workflow data for the run, or truncates the workflow
+list or any nested pending approval list, the command falls back to listing
+the run's workflows in a new session. Request-pool workers use their own
+sessions to fetch jobs for workflows that have not ended. The fallback takes
+the `id` of each job with type `approval` and phase `started`.
+
+Once the lookup sessions have closed, `--job NAME` requires a unique pending
+job with that name. The command opens a separate session to send
+`POST /api/v3/approvals/:id/approve` with the approval job UUID in the path,
+then closes that session. See the
+[CircleCI v3 approvals reference](https://circleci.com/docs/api/v3#approvals).
 
 ## Where to start with tests
 
