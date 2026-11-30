@@ -8,8 +8,15 @@ module CircleCI
         class RequestCanceled < StandardError; end
         private_constant :RequestCanceled
 
-        def self.each_ordered(items, fetch_item, &)
-          items.each_slice(LIMIT) { |batch| each_batch(batch, fetch_item, &) }
+        def self.each_ordered(items, fetch_item)
+          workers = []
+          items.each do |item|
+            yield take_result(workers) if workers.size == LIMIT
+            Thread.handle_interrupt(Exception => :never) { workers << Thread.new { fetch_one(item, fetch_item) } }
+          end
+          yield take_result(workers) until workers.empty?
+        ensure
+          cancel_workers(workers)
         end
 
         def self.fetch(items, &)
@@ -18,6 +25,12 @@ module CircleCI
           fetch_workers(pending, results, &)
           results.each { |result| raise result if result.is_a?(StandardError) }
           results
+        end
+
+        def self.take_result(workers)
+          result = workers.first.value
+          workers.shift
+          result
         end
 
         def self.fetch_workers(pending, results, &)
@@ -32,14 +45,6 @@ module CircleCI
             pending.clear
             cancel_workers(workers)
           end
-        end
-
-        def self.each_batch(batch, fetch_item)
-          workers = []
-          batch.each_with_object(workers) { |item, started| started << Thread.new { fetch_one(item, fetch_item) } }
-          workers.each { |worker| yield worker.value }
-        ensure
-          cancel_workers(workers)
         end
 
         def self.cancel_workers(workers)
@@ -95,7 +100,7 @@ module CircleCI
           end
         end
 
-        private_class_method :fetch_workers, :each_batch, :cancel_workers, :join_canceled_worker, :fetch_one,
+        private_class_method :take_result, :fetch_workers, :cancel_workers, :join_canceled_worker, :fetch_one,
                              :run_fetch_worker, :fetch_pending
       end
     end
