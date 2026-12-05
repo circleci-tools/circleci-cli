@@ -6,7 +6,9 @@ module CircleCI
   module CLI
     module Command
       class RunRequestPool
-        LIMIT = OrderedWorkerPool::LIMIT
+        def self.each_ordered(items, fetch_item, &)
+          OrderedWorkerPool.each_ordered(items, fetch_item, with_worker: method(:open_session), &)
+        end
 
         def self.fetch(items, raise_errors: true, &)
           OrderedWorkerPool.fetch(items, raise_errors:, with_worker: method(:open_session), &)

@@ -38,6 +38,18 @@ describe CircleCI::CLI::Response::Action do
       expect(log).to eq("first\n\nline\n#{'a' * 121}\n界")
     end
 
+    context 'when a valid record is followed by an invalid message' do
+      let(:output) { [{ 'message' => 'first' }, { 'message' => nil }] }
+
+      it 'raises an action log error before yielding the invalid record separator' do
+        chunks = []
+        expect do
+          described_class.new(attributes).each_log_chunk { |chunk| chunks << chunk }
+        end.to raise_error(Thor::Error, 'Action log record must contain a string message')
+        expect(chunks).to eq(['first'])
+      end
+    end
+
     context 'with a per-record byte limit' do
       let(:output) { [{ 'message' => '界' * 5 }, { 'message' => '界' * 6 }] }
 

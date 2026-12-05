@@ -1,9 +1,53 @@
 # frozen_string_literal: true
 
+require 'socket'
 require 'spec_helper'
 require 'timeout'
 
 describe CircleCI::CLI::Networking::HTTPClient, type: :networking do
+  describe CircleCI::CLI::Networking::HTTPClient::Session do
+    it 'sends a GET request then a POST request with headers over the same keep-alive connection' do
+      server = TCPServer.new('127.0.0.1', 0)
+      allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true) do
+        Net::HTTP.new('127.0.0.1', server.addr[1], nil).start
+      end
+      session = described_class.new
+      sockets = []
+      responses = []
+      worker = Thread.new do
+        responses << session.get_raw('https://example.com/a', 'Authorization' => 'Bearer token')
+        responses << session.post_raw('https://example.com/b', 'Authorization' => 'Bearer token')
+        responses << session.post_raw('https://example.com/c', { 'Authorization' => 'Bearer token' }, { filter: '' })
+      end
+
+      Timeout.timeout(5) do
+        sockets << server.accept
+        socket = sockets.first
+        expect(socket.gets).to eq("GET /a HTTP/1.1\r\n")
+        expect(socket.each_line.take_while { |line| line != "\r\n" }).to include("Authorization: Bearer token\r\n")
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+        expect(socket.gets).to eq("POST /b HTTP/1.1\r\n")
+        expect(socket.each_line.take_while { |line| line != "\r\n" }).to include("Authorization: Bearer token\r\n")
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+        expect(socket.gets).to eq("POST /c HTTP/1.1\r\n")
+        headers = socket.each_line.take_while { |line| line != "\r\n" }
+        expect(headers).to include("Authorization: Bearer token\r\n", "Content-Type: application/json\r\n")
+        expect(socket.read('{"filter":""}'.bytesize)).to eq('{"filter":""}')
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+        worker.join
+      end
+      expect(responses.map(&:code)).to eq(%w[200 200 200])
+    ensure
+      session&.close
+      sockets&.each(&:close)
+      server&.close
+      worker&.kill&.join
+    end
+  end
+
   describe CircleCI::CLI::Networking::HTTPClient::SessionPool do
     let(:session_class) { CircleCI::CLI::Networking::HTTPClient::Session }
 
@@ -41,24 +85,22 @@ describe CircleCI::CLI::Networking::HTTPClient, type: :networking do
       expect(second).to have_received(:close)
     end
 
-    it 'evicts the least recently used origin once the bound is exceeded' do
-      first = stub_session
-      second = stub_session
-      third = stub_session
-      allow(session_class).to receive(:new).and_return(first, second, third)
-      allow(first).to receive(:get_raw)
-      allow(second).to receive(:get_raw)
-      allow(third).to receive(:get_raw)
+    it 'keeps at most four sessions across origins by default' do
+      sessions = Array.new(5) { stub_session }
+      allow(session_class).to receive(:new).and_return(*sessions)
+      sessions.each { |session| allow(session).to receive(:get_raw) }
 
-      described_class.open(limit: 2) do |pool|
-        pool.get_raw('https://a.example.com/')
-        pool.get_raw('https://b.example.com/')
-        pool.get_raw('https://c.example.com/')
+      described_class.open do |pool|
+        (1..4).each { |number| pool.get_raw("https://host-#{number}.example.com/") }
+        sessions.each { |session| expect(session).not_to have_received(:close) }
+
+        pool.get_raw('https://host-5.example.com/')
+        expect(sessions.last).to have_received(:get_raw).with('https://host-5.example.com/', {})
+        expect(sessions.first).to have_received(:close).once
+        sessions.drop(1).each { |session| expect(session).not_to have_received(:close) }
       end
 
-      expect(first).to have_received(:close)
-      expect(second).to have_received(:close)
-      expect(third).to have_received(:close)
+      sessions.each { |session| expect(session).to have_received(:close).once }
     end
 
     it 'evicts an idle session while leaving a checked-out session open' do

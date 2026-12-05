@@ -16,13 +16,31 @@ circleci-cli is a CLI tool for [Circle CI](https://circleci.com).
 - Inspect build steps and logs, or watch running builds in real time.
 - Summarize a run's workflows and jobs, including uploaded test failures on request.
 - Retry or cancel builds and open project or build pages in your browser.
+- List and approve pending workflow approval jobs from a run.
 - List, set, and delete a project's environment variables.
 
 ## Installation
 
+Install the released gem from RubyGems with Ruby 3.3 or newer:
+
 ```sh
 $ gem install circleci-cli
 ```
+
+The `run`, `artifacts`, `approve`, and `env` commands were added after
+v4.0.4. To try them from source, use the Ruby version
+in [`.ruby-version`](.ruby-version) and the Bundler version listed under
+`BUNDLED WITH` in [`Gemfile.lock`](Gemfile.lock):
+
+```sh
+git clone https://github.com/circleci-tools/circleci-cli.git
+cd circleci-cli
+bin/setup
+bundle exec ruby -Ilib exe/circleci-cli help
+```
+
+From the checkout, replace `circleci-cli` in the examples with
+`bundle exec ruby -Ilib exe/circleci-cli`.
 
 set the `CIRCLE_CI_TOKEN` environment variable. (optional)
 
@@ -83,11 +101,31 @@ circleci-cli artifacts RUN_ID --download 'screenshots/**/*.png' --destination ./
 
 The list shows each artifact's workflow, job name, job UUID, execution index,
 and path. Downloads require both a path glob and a destination. Quote the glob
-to match against the paths shown in the list. Files are saved under
-`DESTINATION/JOB_UUID/EXECUTION/PATH`, so parallel executions can keep the same
-artifact path. A completed download replaces any existing file at that path.
+to prevent your shell from expanding it. The CLI matches the glob against the
+original path returned by the API. Terminal output escapes control characters,
+so a path copied from the list may fail to match. If the list shows
+`report\x61C\x202Efdp.exe`, use a wildcard between the visible parts:
+
+```sh
+circleci-cli artifacts RUN_ID --download 'report*fdp.exe' --destination ./artifacts
+```
+
+Files are saved under `DESTINATION/JOB_UUID/EXECUTION/PATH`, so parallel
+executions can keep the same artifact path. A completed download replaces any
+existing file at that path.
 Downloads require a POSIX platform with Ruby support for `Dir.fchdir`.
 Artifact listing works without this filesystem support.
+
+#### Approve a pending workflow approval job
+
+```sh
+circleci-cli approve RUN_ID
+circleci-cli approve RUN_ID --job deploy-approval
+```
+
+Without `--job`, the command lists pending approval jobs grouped by workflow.
+With `--job NAME`, it approves the pending job with that name; the command
+fails if no pending job, or more than one, matches the name.
 
 #### Watch your project
 ```

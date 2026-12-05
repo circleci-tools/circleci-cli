@@ -42,8 +42,9 @@ module CircleCI
 
           first = true
           read_log_records(session) do |record|
+            message = validated_log_message(record)
             yield "\n" unless first
-            yield record.fetch('message').gsub("\r\n", "\n").gsub("\e[A\r\e[2K", '')
+            yield message.gsub("\r\n", "\n").gsub("\e[A\r\e[2K", '')
             first = false
           end
         end
@@ -65,6 +66,14 @@ module CircleCI
         end
 
         private
+
+        def validated_log_message(record)
+          message = record['message']
+          raise Thor::Error, 'Action log record must contain a string message' unless message.is_a?(String)
+          raise Thor::Error, 'Action log message must be valid UTF-8' unless message.valid_encoding?
+
+          message
+        end
 
         def read_log_records(session, &read_record)
           url = validated_log_url

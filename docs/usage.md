@@ -12,6 +12,7 @@ the options for one command.
 | `cancel` | Cancel a build. | `-p, --project OWNER/REPO`, `-n, --build NUMBER` |
 | `retry` | Retry a build. | `-p, --project OWNER/REPO`, `-n, --build NUMBER`, `-l, --last` |
 | `run RUN_ID` | Show the workflows and jobs for a CircleCI run. Use the run UUID. | `--failed-tests` |
+| `approve RUN_ID` | List pending workflow approval jobs for a run, or approve one. Use the run UUID. | `-j, --job NAME` |
 | `artifacts RUN_ID` | List or download artifacts from a run. Use the run UUID. | `--download PATH`, `--destination DIRECTORY` |
 | `watch` | Watch builds in real time. | `-p, --project OWNER/REPO`, `-b, --branch BRANCH`, `-a, --all`, `-u, --user USER`, `-v, --verbose` |
 | `env list` | List a project's environment variables (values are masked by the API). | `-p, --project OWNER/REPO`, `--no-pretty` |
@@ -33,8 +34,11 @@ include builds across branches.
 ## Build selection and output
 
 - `build`, `cancel`, and `retry` prompt for a positive build number if you omit
-  `--build`. For `build` and `retry`, `--last` selects the most recent failed
-  build for the project instead of prompting.
+  `--build`, unless you use `--last` with `build` or `retry`.
+- For `build` and `retry`, `--last` selects the highest build number among the
+  recent failed builds CircleCI returns for the project, across all branches.
+  If you also pass `--build`, its value must be a positive integer, and
+  `--last` takes precedence.
 - `browse` opens the project page when you omit `--build`.
 - `projects`, `builds`, and `build` use formatted output by default. Pass
   `--no-pretty` for compact output.
@@ -42,11 +46,19 @@ include builds across branches.
   available logs from successful build actions.
 - `run --failed-tests` adds failures grouped by workflow and job when failed
   jobs have uploaded test results with `store_test_results`.
+- `approve RUN_ID` lists pending approval jobs grouped by workflow and job
+  name. Add `--job NAME` to approve the pending job with that name; the
+  command fails if no pending job or more than one pending job matches the
+  name.
 - `artifacts RUN_ID` lists every artifact's workflow, job name, job UUID,
   execution index, and path. Provide both `--download PATH` and
   `--destination DIRECTORY` together to download artifacts whose path matches
-  the `PATH` glob into `DIRECTORY` instead of listing them. Downloads require a
-  POSIX platform with Ruby support for `Dir.fchdir`.
+  the `PATH` glob into `DIRECTORY` instead of listing them. Quote the glob to
+  prevent shell expansion. Matching uses the original path returned by the
+  API. Terminal output escapes control characters, so copying an escaped path
+  may produce no match. For a path displayed as `report\x61C\x202Efdp.exe`,
+  use `circleci-cli artifacts RUN_ID --download 'report*fdp.exe' --destination ./artifacts`.
+  Downloads require a POSIX platform with Ruby support for `Dir.fchdir`.
 - `env list` uses formatted output by default; pass `--no-pretty` for compact
   `NAME=VALUE` output. The CircleCI API returns masked values for `env list`.
 

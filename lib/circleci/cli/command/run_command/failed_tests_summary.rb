@@ -19,21 +19,26 @@ module CircleCI
           jobs = failed_jobs(groups)
           return "Failed tests\n\nNo failed jobs found." if jobs.empty?
 
+          render_jobs(jobs)
+        end
+
+        private
+
+        def render_jobs(jobs)
           output = +'Failed tests'
           truncated = false
-          each_job_summary(jobs) do |summary|
+          remaining = jobs.size
+          RunRequestPool.each_ordered(jobs, method(:failed_job_summary)) do |summary|
             status = append_job_summary(output, summary)
-            return output << TRUNCATION_NOTICE if status == :truncated
+            remaining -= 1
+            return output << TRUNCATION_NOTICE if status == :truncated || (remaining.positive? && budget_full?(output))
 
             truncated ||= status == :oversized
           end
           truncated ? output << TRUNCATION_NOTICE : output
         end
 
-        private
-
         def append_job_summary(output, summary)
-          return :truncated if output.bytesize + TRUNCATION_NOTICE.bytesize == MAX_OUTPUT_BYTES
           raise summary if summary.is_a?(StandardError)
 
           header, entries, status, capped = summary
@@ -41,10 +46,8 @@ module CircleCI
           append(output, header) && entries.all? { |entry| append(output, entry) } && !capped ? status : :truncated
         end
 
-        def each_job_summary(jobs, &)
-          jobs.each_slice(RunRequestPool::LIMIT) do |batch|
-            RunRequestPool.fetch(batch, raise_errors: false, &method(:failed_job_summary)).each(&)
-          end
+        def budget_full?(output)
+          output.bytesize + TRUNCATION_NOTICE.bytesize == MAX_OUTPUT_BYTES
         end
 
         def failed_jobs(groups)
@@ -82,11 +85,7 @@ module CircleCI
             end
             nil
           end
-          return results unless exhausted
-
-          # The response body was left unread; the connection can't be reused for the next request.
-          Networking::HTTPClient.close_session(session)
-          exhausted
+          exhausted || results
         end
 
         def collect_results(response)

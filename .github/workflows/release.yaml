@@ -1,19 +1,14 @@
 name: release
 
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Release version
-        required: true
-        type: choice
-        options:
-          - major
-          - minor
-          - patch
+'on':
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
 jobs:
   push:
     name: Push gem to RubyGems.org
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     environment:
       name: release
@@ -25,24 +20,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Ruby
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true
           ruby-version: .ruby-version
-      - name: Setup Git
+      - name: Verify release tag
         run: |
-          git config --global user.email "unhappychoice@gmail.com"
-          git config --global user.name "Yuji Ueki"
-      - name: Bump version
-        run: |
-          BUNDLE_FROZEN=true bundle exec gem bump --version ${{inputs.version}} --message ':tada: Bump %{name} to %{version}'
-          bundle config set frozen false && bundle install
-          git add . && git commit --amend --no-edit
-      - name: Determine release tag
-        id: version
-        run: echo "tag=v$(ruby -Ilib -e "require 'circleci/cli/version'; puts CircleCI::CLI::VERSION")" >> "$GITHUB_OUTPUT"
+          version=$(ruby -Ilib -r circleci/cli/version -e 'puts CircleCI::CLI::VERSION')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match gem version $version" >&2
+            exit 1
+          fi
+        shell: bash
       - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ steps.version.outputs.tag }}" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
