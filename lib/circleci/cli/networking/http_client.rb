@@ -7,12 +7,19 @@ module CircleCI
   module CLI
     module Networking
       module HTTPClient
+        def self.close_session(session)
+          session&.close
+        rescue StandardError
+          # A discarded connection's cleanup must preserve the request outcome.
+          nil
+        end
+
         class Session
           def self.open(max_retries: 0)
             session = new(max_retries:)
             yield session
           ensure
-            session&.close
+            HTTPClient.close_session(session)
           end
 
           def initialize(max_retries: 0)
@@ -89,7 +96,7 @@ module CircleCI
             @mutex.synchronize do
               @closed = true
               @available.broadcast
-              @idle.each_key(&:close)
+              @idle.each_key { HTTPClient.close_session(_1) }
               @idle.clear
             end
           end
@@ -113,7 +120,7 @@ module CircleCI
               @active -= 1
               @available.signal
               if @closed
-                session.close
+                HTTPClient.close_session(session)
               else
                 @idle[session] = origin
               end
@@ -121,7 +128,7 @@ module CircleCI
           end
 
           def new_session
-            @idle.shift.first.close if @active + @idle.size >= @limit
+            HTTPClient.close_session(@idle.shift.first) if @active + @idle.size >= @limit
             Session.new(max_retries: @max_retries)
           end
         end

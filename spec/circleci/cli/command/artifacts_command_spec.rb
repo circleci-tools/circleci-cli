@@ -238,17 +238,21 @@ describe CircleCI::CLI::Runner, 'artifacts' do
     end
   end
 
-  it 'downloads matching files from the same origin' do
+  it 'downloads matching files from the same origin using only the download pool for transfers' do
     other_url = url.sub('/0/', '/1/')
     stub_artifacts(artifact(0), artifact(1, url: other_url), artifact(0, path: 'report.xml'))
     stub_download(url, "first\x00".b)
     stub_download(other_url, 'second')
+    allow(download_session).to receive(:close).and_raise(IOError, 'Connection cleanup failed')
 
     Dir.mktmpdir do |destination|
       expect { described_class.start(download_args(destination)) }.to output(/Downloaded 2 artifacts/).to_stdout
       expect(File.binread(File.join(destination, job_id, '0', path))).to eq("first\x00".b)
       expect(File.binread(File.join(destination, job_id, '1', path))).to eq('second')
     end
+
+    expect(client::Session).to have_received(:new).with(max_retries: 1).exactly(3).times
+    expect(download_session).to have_received(:close)
   end
 
   it 'lists and downloads a timestamped artifact with colons in its filename' do

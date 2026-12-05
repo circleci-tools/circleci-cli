@@ -40,9 +40,10 @@ step-transition terminal output.
 [ArtifactsCommand](../lib/circleci/cli/command/artifacts_command.rb) lists and
 downloads a run's artifacts through the CircleCI v3 API, using the same
 [RunLookup](../lib/circleci/cli/command/run_lookup.rb) workflow/job lookup as
-`run`. Listing artifacts and downloading them both fan out across jobs through
-[RunRequestPool](../lib/circleci/cli/command/run_command/run_request_pool.rb),
-which runs up to `LIMIT` worker threads over a shared queue. Downloads share a
+`run`. [OrderedWorkerPool](../lib/circleci/cli/command/ordered_worker_pool.rb)
+runs up to four workers and returns outcomes in input order.
+[RunRequestPool](../lib/circleci/cli/command/run_command/run_request_pool.rb)
+gives each API worker a reusable session. Download workers share a
 [SessionPool](../lib/circleci/cli/networking/http_client.rb) with a default
 limit of four HTTP sessions total across all origins. When all existing
 sessions for an origin are busy and the pool has capacity, it can open another
