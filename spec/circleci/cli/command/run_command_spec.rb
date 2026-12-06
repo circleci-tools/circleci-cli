@@ -250,7 +250,8 @@ describe CircleCI::CLI::Runner, 'run' do
         expect { described_class.start(args) }.to output(/#{table}.*#{ending}\z/m).to_stdout
       end
 
-      it 'truncates a capped result before surfacing the next job error' do
+      it 'truncates a capped result before surfacing the next job error even when cleanup fails' do
+        allow(session).to receive(:close).and_raise(IOError, 'Connection cleanup failed')
         limit = retained.bytesize + summary::TRUNCATION_NOTICE.bytesize + 1
         stub_const("#{summary}::MAX_OUTPUT_BYTES", limit)
         records = ['first', 'second', 'x' * limit].map { |name| "#{JSON.generate(name:, result: 'failure')}\n" }
@@ -260,10 +261,14 @@ describe CircleCI::CLI::Runner, 'run' do
         expect { described_class.start(args) }.to output(/#{ending}\z/).to_stdout
       end
 
-      it 'returns retained failures and closes a later session while its response is still blocked' do
+      it 'returns retained failures when closing a canceled session also fails' do
         limit = retained.bytesize + summary::TRUNCATION_NOTICE.bytesize + 1
         stub_const("#{summary}::MAX_OUTPUT_BYTES", limit)
-        allow(client::Session).to receive(:new).with(max_retries: 1) { instance_double(client::Session, close: nil) }
+        allow(client::Session).to receive(:new).with(max_retries: 1) do
+          instance_double(client::Session).tap do |worker_session|
+            allow(worker_session).to receive(:close).and_raise(IOError, 'Connection cleanup failed')
+          end
+        end
         started = Queue.new
         release = Queue.new
         canceled_session = nil
