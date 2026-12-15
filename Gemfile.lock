@@ -81,7 +81,7 @@ GEM
     formatador (1.2.3)
       reline
     gem-release (2.2.4)
-    github_changelog_generator (1.19.0)
+    github_changelog_generator (1.19.1)
       activesupport
       async (>= 1.25.0)
       async-http-faraday
@@ -283,7 +283,7 @@ CHECKSUMS
   fiber-storage (1.0.1) sha256=f48e5b6d8b0be96dac486332b55cee82240057065dc761c1ea692b2e719240e1
   formatador (1.2.3) sha256=19fa898133c2c26cdbb5d09f6998c1e137ad9427a046663e55adfe18b950d894
   gem-release (2.2.4) sha256=2f11124c1580c811507c3b47e875e420cf3ed792a98105b49df11971e6e94db3
-  github_changelog_generator (1.19.0) sha256=dd9aea7f5d17653316fa32cb16255aa4a3140a221b09abd455a2f89e97889e16
+  github_changelog_generator (1.19.1) sha256=1348c1d0c2de681fcedffb9a983a61a3a84c0a61a09515f556e4f01e555e5c37
   guard (2.21.0) sha256=60d815d294753d16a07fd70e57eb21f884a4aada51ddde05dbce9c2b71d246cd
   guard-compat (1.2.1) sha256=3ad21ab0070107f92edfd82610b5cdc2fb8e368851e72362ada9703443d646fe
   guard-rspec (4.7.3) sha256=a47ba03cbd1e3c71e6ae8645cea97e203098a248aede507461a43e906e2f75ca
