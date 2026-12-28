@@ -63,7 +63,7 @@ GEM
       fiber-local (~> 1.1)
       json
     diff-lcs (1.6.2)
-    drb (2.3.0)
+    drb (2.3.2)
     faraday (2.17.0)
       faraday-net_http (>= 2.0, < 3.6)
       json
@@ -272,7 +272,7 @@ CHECKSUMS
   connection_pool (3.0.3) sha256=e0f8ee3ee0039396753e06e8a2dde0ef028e40f7df29e97f57da7577c489cb5e
   console (1.38.0) sha256=35b82f59130e95e9be6b832d9e539c8b3988fc192e4a8e9a86ab4922f44ad5de
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
-  drb (2.3.0) sha256=f9565086a6f73af41499c3ccc051dc5211a8e085816eaae61802105cb42e6118
+  drb (2.3.2) sha256=14c535ddc25c0a3eebace5b61d30697bd55762d6accf53fa95bca18109e318ef
   faraday (2.17.0) sha256=03133b59bf91442cc161eca7300b5c923024d2f67100b651baf584ce3d6c081d
   faraday-http-cache (3.0.1) sha256=fb8eb72f65a775a162bbe2eee552f29c90d433e70b935d0d3bca240d6d761450
   faraday-net_http (3.5.0) sha256=2e7094c34e38754ee048cc3df47376f8657005d9375f8473bce1c3b526a22e36
