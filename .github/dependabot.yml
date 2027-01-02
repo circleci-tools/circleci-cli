@@ -11,6 +11,10 @@ updates:
       - dependency-type: direct
       - dependency-type: indirect
     ignore:
+      # simplecov 1.4+ requires Ruby 3.4, but Dependabot resolves against the
+      # gemspec minimum (3.3). Remove this once Ruby 3.3 support is dropped.
+      - dependency-name: simplecov
+        versions: [">= 1.4"]
       # openssl must match the default gem of the Ruby in .ruby-version,
       # otherwise rubygems/release-gem aborts with Gem::LoadError.
       # Bump it by hand together with .ruby-version.
