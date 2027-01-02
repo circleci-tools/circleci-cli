@@ -10,7 +10,7 @@ module CircleCI
 
         def self.run(run_id, download: nil, destination: nil)
           raise Thor::Error, 'Run ID must be a UUID.' unless UUID.match?(run_id)
-          unless [download, destination].all?(&:nil?) || [download, destination].all? { !_1.to_s.empty? }
+          unless [download, destination].all?(&:nil?) || [download, destination].all? { !it.to_s.empty? }
             raise Thor::Error, 'Provide both --download PATH and --destination DIRECTORY.'
           end
 
@@ -21,7 +21,7 @@ module CircleCI
           entries = collect(run_jobs(run_id))
           return render(entries) unless download
 
-          matches = entries.select { File.fnmatch?(download, _1.path, File::FNM_PATHNAME | File::FNM_DOTMATCH) }
+          matches = entries.select { File.fnmatch?(download, it.path, File::FNM_PATHNAME | File::FNM_DOTMATCH) }
           return 'No artifacts matched the download filter.' if matches.empty?
 
           download_matches(matches, destination)
@@ -39,7 +39,7 @@ module CircleCI
 
         def collect(groups)
           job_list = groups.flat_map do |workflow, jobs|
-            jobs.reject { _1.fetch('attributes')['type'] == 'approval' }.map { [workflow, _1] }
+            jobs.reject { it.fetch('attributes')['type'] == 'approval' }.map { [workflow, it] }
           end
           results = RunRequestPool.fetch(job_list) do |session, (workflow, job)|
             job_artifacts(session, workflow, job)

@@ -21,7 +21,7 @@ circleci-cli is a CLI tool for [Circle CI](https://circleci.com).
 
 ## Installation
 
-Install the released gem from RubyGems with Ruby 3.3 or newer:
+Install the released gem from RubyGems with Ruby 3.4 or newer:
 
 ```sh
 $ gem install circleci-cli

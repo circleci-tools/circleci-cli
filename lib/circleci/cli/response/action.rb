@@ -75,17 +75,17 @@ module CircleCI
           message
         end
 
-        def read_log_records(session, &read_record)
+        def read_log_records(session, &)
           url = validated_log_url
-          return download_log_records(session, url, &read_record) if session
+          return download_log_records(session, url, &) if session
 
-          Networking::HTTPClient::Session.open { |standalone| download_log_records(standalone, url, &read_record) }
+          Networking::HTTPClient::Session.open { |standalone| download_log_records(standalone, url, &) }
         end
 
-        def download_log_records(session, url, &read_record)
+        def download_log_records(session, url, &)
           records = LogRecords.new
           session.get_raw(url) do |response|
-            read_log_response(response, records, &read_record)
+            read_log_response(response, records, &)
             records.finish
           end
           completed = true
@@ -93,13 +93,13 @@ module CircleCI
           session.close unless completed
         end
 
-        def read_log_response(response, records, &read_record)
+        def read_log_response(response, records, &)
           unless response.is_a?(Net::HTTPSuccess)
             raise Thor::Error, "Action log download failed (HTTP #{response.code})"
           end
 
           response.ignore_eof = false
-          response.read_body { |chunk| records.read(chunk, &read_record) }
+          response.read_body { |chunk| records.read(chunk, &) }
         end
 
         def validated_log_url

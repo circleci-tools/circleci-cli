@@ -96,7 +96,7 @@ module CircleCI
             @mutex.synchronize do
               @closed = true
               @available.broadcast
-              @idle.each_key { HTTPClient.close_session(_1) }
+              @idle.each_key { HTTPClient.close_session(it) }
               @idle.clear
             end
           end

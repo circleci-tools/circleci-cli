@@ -128,7 +128,7 @@ module CircleCI
           def path_components(artifact)
             parts = artifact.path.split('/', -1)
             unless RunLookup::UUID.match?(artifact.job_id) && artifact.execution.is_a?(Integer) &&
-                   artifact.execution >= 0 && !parts.empty? && parts.all? { safe_component?(_1) }
+                   artifact.execution >= 0 && !parts.empty? && parts.all? { safe_component?(it) }
               raise Thor::Error, 'Unsafe artifact path.'
             end
 

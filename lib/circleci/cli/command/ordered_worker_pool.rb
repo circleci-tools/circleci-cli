@@ -54,9 +54,9 @@ module CircleCI
           result
         end
 
-        def self.fetch_workers(pending, size, &work)
+        def self.fetch_workers(pending, size, &)
           with_workers do |workers|
-            [size, LIMIT].min.times { workers << Thread.new(&work) }
+            [size, LIMIT].min.times { workers << Thread.new(&) }
             Thread.handle_interrupt(Exception => :immediate) { workers.each(&:join) }
           ensure
             pending.clear
