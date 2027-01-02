@@ -23,7 +23,7 @@ module CircleCI
         private
 
         def pending_approvals(run_id)
-          workflows = Networking::HTTPClient::Session.open(max_retries: 1) { search_workflows(_1, run_id) }
+          workflows = Networking::HTTPClient::Session.open(max_retries: 1) { search_workflows(it, run_id) }
           return pending_from_jobs(run_id) unless workflows
 
           approvals_from_workflows(workflows) || pending_from_jobs(run_id)
@@ -75,7 +75,7 @@ module CircleCI
         end
 
         def pending_from_jobs(run_id)
-          workflows = Networking::HTTPClient::Session.open(max_retries: 1) { workflows(_1, run_id) }
+          workflows = Networking::HTTPClient::Session.open(max_retries: 1) { workflows(it, run_id) }
           active = workflows.reject { |workflow| workflow.fetch('attributes')['phase'] == 'ended' }
           fetch_workflow_jobs(active).flat_map do |workflow_name, jobs|
             jobs.filter_map { |job| pending_approval(workflow_name, job) }

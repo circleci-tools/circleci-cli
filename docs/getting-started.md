@@ -2,7 +2,7 @@
 
 ## Install the CLI
 
-Use Ruby 3.3 or newer and install the gem from RubyGems:
+Use Ruby 3.4 or newer and install the gem from RubyGems:
 
 ```sh
 gem install circleci-cli
